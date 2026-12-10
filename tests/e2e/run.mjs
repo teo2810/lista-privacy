@@ -360,7 +360,8 @@ try {
     await G.page.click('#nav-liste'); await idle(G.page);
     assert.equal(await navColor(G.page), '#C9EFE0');
     assert.equal(await G.page.textContent('#listTitle'), 'Spesa');
-    assert.deepEqual(await G.page.$$eval('.tabs .tab', t => t.map(x => x.textContent.replace(/[0-9⭐]/g, '').trim())), ['Spesa', 'Compiti', 'Premi', 'To-do', 'Nuova']);
+    assert.deepEqual(await G.page.$$eval('.tabs .tab', t => t.map(x => x.textContent.replace(/[0-9⭐]/g, '').trim())), ['Spesa', 'Compiti', 'Premi', 'To-do']);
+    assert.equal(await G.page.getAttribute('#tab-new', 'aria-label'), 'Nuova lista');
     await G.page.click('.tab[data-kind=premi]'); await idle(G.page);
     assert.equal(await navColor(G.page), '#FFE7A8');
     await G.page.click('#nav-calendario'); await idle(G.page);
@@ -423,6 +424,104 @@ try {
     assert.ok((await G.page.textContent('#agenda')).includes('Recita di Natale'));
     await G.page.click('#nav-spese');
     assert.ok((await G.page.textContent('#expenses')).includes('Gelato'));
+  });
+
+  await step('v3: Spese rifiuta 0, negativi e importi oltre il limite con messaggio italiano (niente salvataggio né clamp silenzioso)', async () => {
+    await G.page.click('#nav-spese');
+    const before = await G.page.textContent('#speseTotal');
+    const n0 = (await G.page.$$('#expenses li.exp')).length;
+    const attempt = async amt => {
+      if (!(await G.page.$('#expenseForm'))) await G.page.click('#expenseOpen');
+      await G.page.fill('#exText', 'Prova importo'); await G.page.fill('#exAmount', amt); await G.page.click('#exSave');
+      return G.page.textContent('#formError');
+    };
+    assert.match(await attempt('0'), /maggiore di zero/);
+    assert.match(await attempt('0,00'), /maggiore di zero/);
+    assert.match(await attempt('-5'), /non può essere negativo/);
+    assert.match(await attempt('-0,50'), /non può essere negativo/);
+    assert.match(await attempt('999999999999'), /troppo alto.*€ 1\.000\.000,00.*non è stato salvato/i);
+    assert.match(await attempt('1000000,01'), /troppo alto/i);
+    assert.match(await attempt('abc'), /Inserisci descrizione e importo/);
+    assert.equal(await G.page.textContent('#speseTotal'), before, 'totale invariato');
+    assert.equal((await G.page.$$('#expenses li.exp')).length, n0, 'nessuna spesa aggiunta');
+    await G.page.click('#expenseOpen');
+  });
+
+  await step('v3: persona e note mostrate una sola volta (Calendario, agenda, Oggi)', async () => {
+    const dup = /(.{3,}?) · \1(?![\p{L}\p{N}])/u;
+    await G.page.click('#nav-calendario');
+    for (const [title, who, note] of [['Gita al lago', '', 'Tutta la famiglia'], ['Compleanno di Nico', 'Nico', '']]) {
+      await G.page.click('#eventOpen');
+      await G.page.fill('#evTitle', title); await G.page.selectOption('#evWho', who); await G.page.fill('#evNote', note);
+      await G.page.click('#evSave');
+      await waitFor(async () => (await G.page.textContent('#agenda')).includes(title), 'evento ' + title);
+    }
+    const sub = async t => G.page.$eval('#agenda .agi:has(.n:text-is("' + t + '")) .agt', e => e.textContent);
+    assert.equal(await sub('Gita al lago'), 'Gita al lagoTutta la famiglia');
+    assert.equal(await sub('Compleanno di Nico'), 'Compleanno di Nico');
+    assert.ok(!dup.test(await G.page.textContent('#agenda')), 'ripetizione in agenda');
+    await G.page.click('#nav-oggi');
+    assert.ok(!dup.test(await G.page.textContent('#app')), 'ripetizione in Oggi');
+  });
+
+  await step('v3: badge di stato identico in tutte le schermate (stesso stato => stesso testo)', async () => {
+    const seen = new Map();
+    for (const nav of ['#nav-oggi', '#nav-liste', '#nav-calendario', '#nav-spese', '#nav-altro']) {
+      await G.page.click(nav);
+      const st = await G.page.$eval('#status', e => [e.dataset.state, e.textContent.trim(), e.className]);
+      assert.equal(seen.get(st[0]) ?? st[1], st[1], 'testo diverso per ' + st[0] + ' in ' + nav);
+      seen.set(st[0], st[1]);
+    }
+    await G.page.click('#goRoutine');
+    const st = await G.page.$eval('#status', e => [e.dataset.state, e.textContent.trim()]);
+    assert.equal(seen.get(st[0]) ?? st[1], st[1], 'testo diverso in Routine');
+    assert.ok(!(await G.page.textContent('body')).includes('Cifrato'), 'niente badge «Cifrato» statico');
+  });
+
+  await step('v3: layout 390 px: «+» sempre visibile (>=48), sfumatura sotto la barra senza bloccare i tap, giorni/chip >=44, titoli card Oggi allineati', async () => {
+    await G.page.setViewportSize({ width: 390, height: 844 });
+    await G.page.click('#nav-liste');
+    const b = await G.page.$eval('#tab-new', e => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, w: r.width, h: r.height }; });
+    assert.ok(b.x >= 0 && b.r <= 390 && b.w >= 48 && b.h >= 48, JSON.stringify(b));
+    await G.page.click('.tabs .tab:last-child');                    // fascia scorsa fino in fondo: il «+» resta dov'è
+    assert.deepEqual(await G.page.$eval('#tab-new', e => Math.round(e.getBoundingClientRect().right)), Math.round(b.r));
+    await G.page.click('#tab-new');
+    assert.ok(await G.page.isVisible('#newForm'), 'form Nuova lista');
+    const fade = await G.page.$eval('.navfade', e => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return { pe: s.pointerEvents, bg: s.backgroundImage, pos: s.position, top: r.top, bottom: r.bottom, vh: innerHeight }; });
+    assert.equal(fade.pe, 'none'); assert.match(fade.bg, /gradient/); assert.equal(fade.pos, 'fixed'); assert.equal(Math.round(fade.bottom), fade.vh);
+    await G.page.click('#nav-oggi');
+    const titles = await G.page.$$eval('.grid > .card > .ct', els => els.slice(0, 2).map(e => Math.round(e.getBoundingClientRect().top)));   // Liste e Calendario (stessa riga)
+    assert.equal(titles.length, 2);
+    assert.ok(Math.abs(titles[0] - titles[1]) <= 1, 'titoli card non allineati ' + titles);
+    await G.page.click('#nav-calendario');
+    const cells = await G.page.$$eval('#calDays button, .chips .chip', els => els.map(e => Math.round(e.getBoundingClientRect().height)));
+    assert.ok(Math.min(...cells) >= 44, 'minimo ' + Math.min(...cells));
+    for (const w of [360, 320]) {                                   // riepilogo Premi non troncato nella card Liste
+      await G.page.setViewportSize({ width: w, height: 700 });
+      await G.page.click('#nav-oggi');
+      const cut = await G.page.$$eval('.li .c', els => els.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth).map(e => e.textContent));
+      assert.deepEqual(cut, [], 'troncato a ' + w);
+      assert.equal(await G.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'scroll orizzontale a ' + w);
+    }
+    await G.page.setViewportSize({ width: 420, height: 800 });
+  });
+
+  await step('v3: contrasto testo >= 4,5:1 (giorni calendario, orari, badge «tra N giorni», timer)', async () => {
+    const lum = ([r, g, b]) => { const c = [r, g, b].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const measure = sel => G.page.$$eval(sel, els => els.map(el => {
+      const rgb = s => (s.match(/[\d.]+/g) || []).slice(0, 4).map(Number);
+      let bg = [255, 255, 255]; for (let n = el; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length === 3 || (c.length === 4 && c[3] === 1)) { bg = c.slice(0, 3); break; } }
+      return { fg: rgb(getComputedStyle(el).color).slice(0, 3), bg, t: el.textContent.slice(0, 20) };
+    }));
+    const checks = [];
+    await G.page.click('#nav-calendario');
+    for (const sel of ['.wk div', '#calDays button.o > span:first-child', '.agi .tag', '.agi .s', '.agi .h']) checks.push(...await measure(sel));
+    await G.page.click('#nav-oggi');
+    for (const sel of ['.ev .tm', '.ev .wh', '.timer .ts', '.hint', '.small']) checks.push(...await measure(sel));
+    assert.ok(checks.length > 20, 'campioni ' + checks.length);
+    const low = checks.filter(c => ratio(c.fg, c.bg) < 4.5).map(c => c.t + ' ' + ratio(c.fg, c.bg).toFixed(2));
+    assert.deepEqual(low, []);
   });
 
   await step('v3: spazio famiglia condiviso via link #key=: un altro device riceve calendario e spese (cifrati sul relay)', async () => {

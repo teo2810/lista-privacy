@@ -1,5 +1,5 @@
-// Service worker: app shell offline. 1dda9a4932a2 viene sostituito da scripts/build.mjs (hash dei file).
-const CACHE = 'liste-1dda9a4932a2';
+// Service worker: app shell offline. 4ca01f7d5603 viene sostituito da scripts/build.mjs (hash dei file).
+const CACHE = 'liste-4ca01f7d5603';
 const ASSETS = ['./', './index.html', './style.css', './config.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png',
   './fonts/nunito-latin.woff',
   './src/app.js', './src/crypto.js', './src/merge.js', './src/store.js', './src/sync.js', './src/dom.js', './src/liquid.js', './src/family.js'];

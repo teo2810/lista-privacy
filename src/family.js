@@ -27,7 +27,7 @@ export const FAMILY_KIND = 'famiglia';
 export const PALETTE = [
   { dot: '#E08A66', bg: '#F6D9CC', fg: '#9A4A2E' },
   { dot: '#5B8FC7', bg: '#CFE0F2', fg: '#2E5A8A' },
-  { dot: '#D9B23A', bg: '#F7E8B8', fg: '#8A6A12' },
+  { dot: '#D9B23A', bg: '#F7E8B8', fg: '#745709' },
   { dot: '#5FA873', bg: '#D4EBD8', fg: '#2F6E45' },
   { dot: '#8A6FD1', bg: '#E4DDF8', fg: '#4A3C86' },
   { dot: '#D9668F', bg: '#F8DCE6', fg: '#8A2E50' },
@@ -70,6 +70,23 @@ export const longDate = d => (WEEKDAYS[d.getDay()] + ' ' + d.getDate() + ' ' + M
 export const shortDay = s => { const d = parseYmd(s); return WD_SHORT[d.getDay()] + ' ' + d.getDate(); };
 export function relDays(n) { return n === 0 ? 'oggi' : n === 1 ? 'domani' : n < 0 ? (n === -1 ? 'ieri' : (-n) + ' giorni fa') : 'tra ' + n + ' giorni'; }
 
+// ---- Testi senza ripetizioni --------------------------------------------------
+const norm = s => String(s || '').trim().toLocaleLowerCase('it');
+/** true se il nome compare nel testo come parola intera (es. «Lia» in «Compleanno di Lia»). */
+export function mentions(text, name) {
+  const n = norm(name); if (!n) return false;
+  const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('(^|[^\\p{L}\\p{N}])' + esc + '($|[^\\p{L}\\p{N}])', 'u').test(norm(text));
+}
+/** Persona da mostrare accanto a un evento: vuota se è già nel titolo («Compleanno di Lia»). */
+export const whoShown = (e) => (e.who && !mentions(e.text, e.who) ? e.who : '');
+/** Unisce i pezzi di una riga di dettaglio scartando vuoti e doppioni (senza distinguere maiuscole). */
+export function uniqueParts(parts) {
+  const seen = new Set(); const out = [];
+  for (const p of parts) { const k = norm(p); if (!k || seen.has(k)) continue; seen.add(k); out.push(String(p).trim()); }
+  return out;
+}
+
 /** Griglia del mese (settimane da lunedì): [{ date:'YYYY-MM-DD', day, out }]. */
 export function monthGrid(year, month) {
   const first = new Date(year, month, 1);
@@ -90,6 +107,15 @@ export function formatEuro(cents) {
   return (neg ? '- ' : '') + '€ ' + int + ',' + p2(c % 100);
 }
 /** "12,50" | "12.5" | "€ 1.234,56" -> centesimi, oppure null. */
+export const MAX_EXPENSE_CENTS = 100000000; // € 1.000.000,00 per singola spesa (ben sotto il limite dei dati)
+/** Messaggio in italiano se l'importo (centesimi) non è accettabile, altrimenti ''. */
+export function checkAmount(cents) {
+  if (cents == null || !Number.isFinite(cents)) return 'Inserisci descrizione e importo (es. 12,50).';
+  if (cents === 0) return 'L\'importo deve essere maggiore di zero (es. 12,50).';
+  if (cents < 0) return 'L\'importo non può essere negativo: scrivilo senza il segno meno (es. 12,50).';
+  if (cents > MAX_EXPENSE_CENTS) return 'Importo troppo alto: il massimo per una spesa è ' + formatEuro(MAX_EXPENSE_CENTS) + '. Non è stato salvato.';
+  return '';
+}
 export function parseEuro(s) {
   let t = String(s || '').replace(/[€\s]/g, '');
   if (!t) return null;

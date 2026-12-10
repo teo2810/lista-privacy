@@ -15,7 +15,7 @@ import { Liquid } from './liquid.js';
 import {
   SCREEN_COLORS, KINDS, FAMILY_KIND, PALETTE, EXPENSE_CATS, catColor, personColor, initial,
   ymd, hhmm, parseYmd, addDays, daysBetween, cap, longDate, shortDay, relDays, monthGrid, MONTHS, WEEKDAYS,
-  formatEuro, parseEuro, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
+  formatEuro, parseEuro, checkAmount, whoShown, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
 } from './family.js';
 
 const $ = sel => document.querySelector(sel);
@@ -105,15 +105,23 @@ const now = () => new Date();
 
 // ---- Sync --------------------------------------------------------------------
 
-function statusPill(mini = false) {
-  const map = { local: ['Solo locale', ''], syncing: ['Sync…', ''], ok: ['Sincronizzato', 'ok'], offline: ['Offline', ''], error: ['Errore sync', 'err'] };
-  const [txt, cls] = map[syncState];
-  return h('span', { id: 'status', class: 'pill ' + cls + (mini ? ' mini' : ''), role: 'status', 'data-state': syncState, title: txt }, icon('lock', { size: mini ? 16 : 12, width: 2.6 }), mini ? h('span', { class: 'vh' }, txt) : txt);
+// Badge unico in tutte le schermate: dice dove stanno i dati ADESSO, quindi stesso stato => stesso testo ovunque.
+// Senza relay (o prima di ogni sync) = «Solo locale»; con il relay = Sincronizzato / Offline / Errore. I dati condivisi sono sempre cifrati.
+const STATUS = {
+  local: ['Solo locale', '', 'Dati solo su questo dispositivo. Condividendo, viaggiano cifrati.'],
+  syncing: ['Sync…', '', 'Sincronizzazione cifrata in corso.'],
+  ok: ['Sincronizzato', 'ok', 'Sincronizzato: sul relay passano solo dati cifrati.'],
+  offline: ['Offline', '', 'Offline: le modifiche restano qui e partono appena torni in linea.'],
+  error: ['Errore sync', 'err', 'Errore di sincronizzazione: riprovo a breve.'],
+};
+function statusPill() {
+  const [txt, cls, tip] = STATUS[syncState];
+  return h('span', { id: 'status', class: 'pill ' + cls, role: 'status', 'data-state': syncState, title: tip }, icon('lock', { size: 12, width: 2.6 }), h('span', { class: 'pt' }, txt));
 }
 function setStatus(s) {
   syncState = s;
   const el = $('#status');
-  if (el) el.replaceWith(statusPill(el.classList.contains('mini')));
+  if (el) el.replaceWith(statusPill());
 }
 
 function scheduleSync(delay = 400) {
@@ -242,7 +250,6 @@ async function loadDemo() {
 
 const avatar = (name, members, cls = 'a22') => { const c = personColor(name, members); return h('div', { class: cls, style: { background: c.bg, color: c.fg }, title: name }, initial(name)); };
 const dot = color => h('span', { class: 'dot', style: { background: color } });
-function lockPill(text = 'Cifrato') { return h('span', { class: 'pill' }, icon('lock', { size: 12, width: 2.6 }), text); }
 function topBar({ back, title, bold, sub, pill }) {
   return h('div', { class: 'top' },
     back ? h('button', { id: back.id, class: 'back', 'aria-label': 'Indietro', onclick: back.fn }, icon('back', { size: 18, width: 2.6 })) : null,
@@ -324,7 +331,7 @@ function renderOggi() {
       h('div', { class: 'st' }, h('div', { class: 'n num rose', id: 'statEvents' }, String(evToday.length)), h('div', { class: 'l' }, evToday.length === 1 ? 'evento oggi' : 'eventi oggi')),
       h('div', { class: 'st' }, h('div', { class: 'n num', id: 'statReminders' }, String(reminders)), h('div', { class: 'l' }, reminders === 1 ? 'promemoria' : 'promemoria'))),
     h('div', { class: 'next', id: 'nextEvent' }, nx
-      ? [dot(personColor(nx.who, fam.members).dot), 'Prossimo · ' + (nx.date === today ? (nx.time || 'oggi') : shortDay(nx.date)) + ' ' + nx.text + (nx.who ? ' · ' + nx.who : '')]
+      ? [dot(personColor(nx.who, fam.members).dot), 'Prossimo · ' + (nx.date === today ? (nx.time || 'oggi') : shortDay(nx.date)) + ' ' + nx.text + (whoShown(nx) ? ' · ' + whoShown(nx) : '')]
       : [dot('#B8A9C9'), 'Nessun evento in arrivo']));
   const hfam = h('div', { class: 'hfam' });
   for (const m of fam.members.slice(0, 5)) {
@@ -364,7 +371,7 @@ function renderOggi() {
   grid.append(h('button', { class: 'card cardbtn', id: 'cardCal', onclick: () => go('calendario') },
     h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#E6EEF9' } }, icon('cal', { size: 17, color: '#3A6BA8' })), 'Calendario'),
     upcoming.length ? upcoming.map(e => h('span', { class: 'ev' }, h('span', { class: 'tm num' }, e.date === today ? (e.time || 'Oggi') : shortDay(e.date)),
-      h('span', {}, h('span', { class: 'tx' }, e.text), h('span', { class: 'wh' }, e.date === today ? (e.who || 'Famiglia') : relDays(daysBetween(today, e.date))))))
+      h('span', {}, h('span', { class: 'tx' }, e.text), h('span', { class: 'wh' }, e.date === today ? (whoShown(e) || (e.who ? 'oggi' : 'Famiglia')) : relDays(daysBetween(today, e.date))))))
       : h('span', { class: 'small' }, 'Nessun evento in arrivo')));
 
   const mx = monthExpenses(fam.expenses, t);
@@ -412,7 +419,7 @@ function renderListe() {
   if (currentId && (!lists.has(currentId) || isFamily(lists.get(currentId)))) currentId = null;
   const wrap = h('div', { class: 'screen s-liste' });
   wrap.append(topBar({ back: { id: 'backBtn', fn: () => go('oggi') }, title: 'Le mie ', bold: 'liste',
-    sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill(true) }));
+    sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill() }));
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
   for (const l of ul) {
     const k = listKind(l);
@@ -421,8 +428,9 @@ function renderListe() {
     tabs.append(h('button', { class: 'tab' + (sel ? ' on' : ''), role: 'tab', 'aria-selected': String(sel), 'data-id': l.id, 'data-kind': k, onclick: () => openList(l.id) },
       k === 'premi' && sel ? starIcon(16) : null, listLabel(l), k === 'premi' ? (sel ? null : h('span', { class: 'k' }, '⭐')) : h('span', { class: 'k' }, String(open))));
   }
-  tabs.append(h('button', { id: 'tab-new', class: 'tab' + (currentId ? '' : ' on'), role: 'tab', 'aria-selected': String(!currentId), onclick: () => go('liste', null) }, icon('plus', { size: 16, width: 2.6 }), 'Nuova'));
-  wrap.append(tabs);
+  // «+ Nuova» fuori dalla fascia scorrevole: sempre visibile, anche con molte liste e a 320-390 px
+  wrap.append(h('div', { class: 'tabrow' }, tabs,
+    h('button', { id: 'tab-new', class: 'newbtn' + (currentId ? '' : ' on'), 'aria-label': 'Nuova lista', title: 'Nuova lista', 'aria-pressed': String(!currentId), onclick: () => go('liste', null) }, icon('plus', { size: 24, width: 3 }))));
   if (currentId) {
     const l = lists.get(currentId);
     wrap.append(listKind(l) === 'premi' ? renderPremi(l) : renderList(l));
@@ -584,7 +592,7 @@ function renderCalendario() {
   if (calWho && !fam.members.find(m => m.name === calWho)) calWho = '';
   const evs = fam.events.filter(e => !calWho || e.who === calWho || !e.who);
   const wrap = h('div', { class: 'screen s-cal' });
-  wrap.append(topBar({ title: 'Calendario', sub: 'Eventi e promemoria della famiglia', pill: lockPill() }));
+  wrap.append(topBar({ title: 'Calendario', sub: 'Eventi e promemoria della famiglia', pill: statusPill() }));
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filtra per persona' });
   chips.append(h('button', { class: 'chip' + (calWho ? '' : ' on'), 'aria-pressed': String(!calWho), onclick: () => { calWho = ''; render(); } }, 'Tutti'));
   for (const m of fam.members) chips.append(h('button', { class: 'chip' + (calWho === m.name ? ' on' : ''), 'aria-pressed': String(calWho === m.name), 'data-who': m.name, onclick: () => { calWho = m.name; render(); } }, dot(PALETTE[m.color % PALETTE.length].dot), m.name));
@@ -642,9 +650,11 @@ function renderCalendario() {
 
 function agendaItem(e, members, canDelete, today) {
   const c = personColor(e.who, members);
+  // persona e nota mostrate una volta sola: «Tutta la famiglia» se non c'è persona, niente persona se è già nel titolo
+  const detail = uniqueParts([whoShown(e) || (e.who ? '' : 'Tutta la famiglia'), e.note]).join(' · ');
   return h('div', { class: 'agi', style: { '--c': c.dot }, 'data-id': e.id },
     h('div', { class: 'h num' }, today ? shortDay(e.date) : (e.time || 'Tutto il giorno')),
-    h('div', { class: 'agt' }, h('div', { class: 'n' }, e.text), h('div', { class: 's' }, [e.who || 'Tutta la famiglia', e.note].filter(Boolean).join(' · '))),
+    h('div', { class: 'agt' }, h('div', { class: 'n' }, e.text), detail ? h('div', { class: 's' }, detail) : null),
     today ? h('div', { class: 'tag', style: { background: c.bg, color: c.fg } }, relDays(daysBetween(today, e.date)))
       : e.who ? avatar(e.who, members) : null,
     canDelete ? h('button', { class: 'del', 'aria-label': 'Elimina ' + e.text, onclick: () => famMutate(setRec(e.id, { del: true })) }, icon('x', { size: 16, width: 2.4 })) : null);
@@ -657,7 +667,7 @@ function renderSpese() {
   const fam = family();
   const mx = monthExpenses(fam.expenses, t);
   const wrap = h('div', { class: 'screen s-spese' });
-  wrap.append(topBar({ title: 'Spese', sub: cap(MONTHS[t.getMonth()]) + ' ' + t.getFullYear() + ' · famiglia', pill: lockPill() }));
+  wrap.append(topBar({ title: 'Spese', sub: cap(MONTHS[t.getMonth()]) + ' ' + t.getFullYear() + ' · famiglia', pill: statusPill() }));
   wrap.append(h('section', { class: 'shead' },
     h('div', { class: 'd' }, 'TOTALE DEL MESE'),
     h('div', { class: 'big num', id: 'speseTotal' }, formatEuro(mx.total)),
@@ -678,7 +688,8 @@ function renderSpese() {
     wrap.append(h('form', { id: 'expenseForm', class: 'card formcard', onsubmit: e => {
       e.preventDefault();
       const text = $('#exText').value.trim(); const amount = parseEuro($('#exAmount').value);
-      if (!text || amount == null) { formError = 'Inserisci descrizione e importo (es. 12,50).'; render(); return; }
+      const bad = !text ? 'Inserisci descrizione e importo (es. 12,50).' : checkAmount(amount);
+      if (bad) { formError = bad; render(); return; }
       formOpen = ''; formError = '';
       famMutate(setRec('x_' + nextId(), { text, amount, cat: $('#exCat').value, who: $('#exWho').value, date: ymd(now()) }));
     } },
@@ -686,7 +697,7 @@ function renderSpese() {
       h('div', { class: 'two' }, field('Importo €', h('input', { id: 'exAmount', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00' })),
         field('Categoria', h('select', { id: 'exCat' }, EXPENSE_CATS.map(c => h('option', { value: c.id }, c.id))))),
       field('Chi ha pagato', h('select', { id: 'exWho' }, whoOptions(fam.members))),
-      formError ? h('p', { class: 'err' }, formError) : null,
+      formError ? h('p', { id: 'formError', class: 'err', role: 'alert' }, formError) : null,
       h('button', { id: 'exSave', type: 'submit' }, 'Salva spesa')));
   }
   return wrap;
@@ -698,7 +709,7 @@ function renderRoutine() {
   const t = now();
   const fam = family();
   const wrap = h('div', { class: 'screen s-routine' });
-  wrap.append(topBar({ back: { id: 'routineBack', fn: () => go('altro') }, title: 'Routine', sub: 'Abitudini, timer e promemoria locali', pill: lockPill() }));
+  wrap.append(topBar({ back: { id: 'routineBack', fn: () => go('altro') }, title: 'Routine', sub: 'Abitudini, timer e promemoria locali', pill: statusPill() }));
   const ul = h('ul', { id: 'routines', class: 'kgrp' });
   fam.routines.forEach((r, i) => {
     const done = routineDone(r, t);

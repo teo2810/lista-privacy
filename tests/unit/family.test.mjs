@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Clock, opSet, opMeta, applyRecords, sanitizeRecord, visibleItems, getField } from '../../src/merge.js';
-import { demoData, familyView, premiView, monthExpenses, monthGrid, formatEuro, parseEuro, nextEvent, SCREEN_COLORS, personColor, relDays } from '../../src/family.js';
+import { demoData, familyView, checkAmount, MAX_EXPENSE_CENTS, mentions, whoShown, uniqueParts, premiView, monthExpenses, monthGrid, formatEuro, parseEuro, nextEvent, SCREEN_COLORS, personColor, relDays } from '../../src/family.js';
 import { edgesAt, liquidPath, mix, DURATION } from '../../src/liquid.js';
 
 const T = '000001700000000-0000-0000000a';
@@ -102,4 +102,37 @@ test('indicatore liquido: la testa parte prima, la coda resta indietro, poi si c
   assert.equal(mix('#FFD3C2', '#C9EFE0', 0), '#FFD3C2');
   assert.equal(mix('#FFD3C2', '#C9EFE0', 1), '#C9EFE0');
   assert.ok(DURATION >= 380 && DURATION <= 460);
+});
+
+test('checkAmount: rifiuta 0, negativi, non numeri e oltre il limite (messaggi in italiano)', () => {
+  assert.equal(checkAmount(1250), '');
+  assert.equal(checkAmount(1), '');
+  assert.equal(checkAmount(MAX_EXPENSE_CENTS), '');
+  assert.match(checkAmount(0), /maggiore di zero/);
+  assert.match(checkAmount(parseEuro('0,00')), /maggiore di zero/);
+  assert.match(checkAmount(parseEuro('-5')), /negativo/);
+  assert.match(checkAmount(parseEuro('-0,01')), /negativo/);
+  assert.match(checkAmount(MAX_EXPENSE_CENTS + 1), /troppo alto.*€ 1\.000\.000,00/);
+  assert.match(checkAmount(parseEuro('999999999999')), /troppo alto/);
+  assert.match(checkAmount(parseEuro('abc')), /Inserisci descrizione e importo/);
+  assert.match(checkAmount(null), /Inserisci/);
+  assert.ok(MAX_EXPENSE_CENTS < 1e10, 'il limite UI sta sotto il clamp dei dati (nessun taglio silenzioso)');
+});
+
+test('persona mostrata una sola volta: titolo che la contiene, nota uguale al ripiego, maiuscole', () => {
+  assert.equal(mentions('Compleanno di Lia', 'Lia'), true);
+  assert.equal(mentions('Compleanno di Lia', 'lia'), true);
+  assert.equal(mentions('Alias', 'Lia'), false);
+  assert.equal(mentions('Piscina', 'Nico'), false);
+  assert.equal(mentions('Cena (Papà)', 'Papà'), true);
+  assert.equal(mentions('x', ''), false);
+  assert.equal(whoShown({ text: 'Compleanno di Lia', who: 'Lia' }), '');
+  assert.equal(whoShown({ text: 'Piscina', who: 'Nico' }), 'Nico');
+  assert.equal(whoShown({ text: 'Natale', who: '' }), '');
+  assert.deepEqual(uniqueParts(['Tutta la famiglia', 'Tutta la famiglia']), ['Tutta la famiglia']);
+  assert.deepEqual(uniqueParts(['Tutta la famiglia', ' tutta la FAMIGLIA ', '', 'Cena']), ['Tutta la famiglia', 'Cena']);
+  const nat = demoData(new Date(2026, 11, 10)).events.find(e => e.text === 'Natale');
+  assert.deepEqual(uniqueParts([whoShown(nat) || (nat.who ? '' : 'Tutta la famiglia'), nat.note]), ['Tutta la famiglia']);
+  const bd = demoData(new Date(2026, 11, 10)).events.find(e => e.text.startsWith('Compleanno'));
+  assert.deepEqual(uniqueParts([whoShown(bd) || (bd.who ? '' : 'Tutta la famiglia'), bd.note]), ['Lista regali collegata']);
 });
