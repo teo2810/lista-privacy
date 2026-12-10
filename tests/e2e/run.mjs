@@ -137,7 +137,13 @@ try {
   }
   const saved = dev => dev.page.waitForFunction(() => document.documentElement.dataset.saving === '0');
   async function reload(dev) { await saved(dev); await dev.page.reload(); await dev.page.waitForSelector('html[data-ready="1"]'); }
+  async function gotoNew(dev) {                // UI v3: creazione/unione liste nella scheda «Nuova» di Liste
+    await dev.page.click('#nav-liste');
+    await dev.page.click('#tab-new');
+    await dev.page.waitForSelector('#newTitle');
+  }
   async function setRelay(dev) {
+    await dev.page.click('#nav-altro');          // UI v3: impostazioni del relay in «Altro»
     await dev.page.click('#settingsBtn');
     await dev.page.fill('#relayInput', RELAY);
     await dev.page.click('#settingsSave');
@@ -156,6 +162,7 @@ try {
   await step('A: crea lista, aggiunge/spunta/elimina voci, persiste dopo reload (IndexedDB)', async () => {
     await open(A);
     await setRelay(A);
+    await gotoNew(A);
     await A.page.fill('#newTitle', 'Spesa');
     await A.page.click('#newList');
     await A.page.waitForSelector('#listTitle');
@@ -249,6 +256,7 @@ try {
     await C.ctx.setOffline(true);
     await C.page.reload();
     await C.page.waitForSelector('html[data-ready="1"]');
+    await gotoNew(C);
     await C.page.fill('#newTitle', 'Solo offline');
     await C.page.click('#newList');
     await addItem(C, 'Mela');
@@ -260,6 +268,7 @@ try {
 
   await step('lista con passphrase: link col solo salt, join con passphrase corretta; errata => lista vuota con avviso', async () => {
     await A.page.click('#backBtn');
+    await gotoNew(A);
     await A.page.fill('#newTitle', 'Segreta');
     await A.page.fill('#newPass', 'frase molto segreta 123');
     await A.page.click('#newList');
@@ -292,6 +301,7 @@ try {
   await step('chiave malformata (k1.short): errore in italiano «Chiave non valida»', async () => {
     const E = await newDevice('E');
     await open(E);
+    await gotoNew(E);
     for (const bad of ['k1.short', 'p1.short', 'https://x/#key=k1.short', 'k1.AAAA']) {
       await E.page.fill('#joinInput', bad);
       await E.page.click('#joinBtn');
@@ -305,6 +315,7 @@ try {
   await step('chiave k1. valida ma sbagliata: lista vuota con avviso; chiave giusta e lista creata: nessun avviso', async () => {
     const F = await newDevice('F');
     await open(F); await setRelay(F);
+    await gotoNew(F);
     const wrong = 'k1.' + Buffer.from(generateSecret()).toString('base64url');
     await F.page.fill('#joinInput', wrong);
     await F.page.click('#joinBtn');
@@ -320,6 +331,7 @@ try {
     assert.equal(await F.page.$('#emptyHint'), null);
     // lista creata da zero e ancora vuota: nessun avviso
     await F.page.click('#backBtn');
+    await gotoNew(F);
     await F.page.fill('#newTitle', 'Vuota mia');
     await F.page.click('#newList');
     await F.page.waitForSelector('#listTitle');
@@ -328,8 +340,110 @@ try {
     await F.ctx.close();
   });
 
+
+  // ---------------------------------------------------------------- UI v3 famiglia
+  const navColor = p => p.getAttribute('#nav', 'data-color');
+  const idle = p => p.waitForFunction(() => document.querySelector('#nav').dataset.liquid === 'idle');
+  let famLink;
+  const G = await newDevice('G');
+  await step('v3: nav a 5 voci di uguale larghezza, colore dominante per schermata (Oggi pesca, Spesa menta, Premi giallo, Calendario lilla)', async () => {
+    await open(G);
+    await setRelay(G);
+    const widths = await G.page.$$eval('#nav .nv', b => b.map(x => Math.round(x.getBoundingClientRect().width)));
+    assert.deepEqual(await G.page.$$eval('#nav .nv', b => b.map(x => x.textContent.trim())), ['Oggi', 'Liste', 'Calendario', 'Spese', 'Altro']);
+    assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, 'larghezze ' + widths);
+    await G.page.click('#demoBtn');
+    await G.page.waitForSelector('#statItems');
+    assert.equal(await navColor(G.page), '#FFD3C2');
+    assert.equal(await G.page.textContent('#statItems'), '7');
+    assert.equal(await G.page.textContent('#statEvents'), '2');
+    await G.page.click('#nav-liste'); await idle(G.page);
+    assert.equal(await navColor(G.page), '#C9EFE0');
+    assert.equal(await G.page.textContent('#listTitle'), 'Spesa');
+    assert.deepEqual(await G.page.$$eval('.tabs .tab', t => t.map(x => x.textContent.replace(/[0-9⭐]/g, '').trim())), ['Spesa', 'Compiti', 'Premi', 'To-do', 'Nuova']);
+    await G.page.click('.tab[data-kind=premi]'); await idle(G.page);
+    assert.equal(await navColor(G.page), '#FFE7A8');
+    await G.page.click('#nav-calendario'); await idle(G.page);
+    assert.equal(await navColor(G.page), '#E4DDF8');
+    await G.page.click('#nav-spese'); await idle(G.page);
+    assert.equal(await navColor(G.page), '#DDEFC9');
+    await G.page.click('#nav-altro'); await idle(G.page);
+    assert.equal(await navColor(G.page), '#ECE6DD');
+    assert.ok(await G.page.$('#nav-altro[aria-current=page]'));
+    assert.ok(!/meteo/i.test(await G.page.textContent('body')), 'niente meteo');
+  });
+
+  await step('v3: indicatore liquido si allunga (goccia) e si richiude sulla nuova voce; reduced motion => salto senza stretch', async () => {
+    await G.page.click('#nav-oggi'); await idle(G.page);
+    const itemW = await G.page.$eval('#nav-oggi', b => b.getBoundingClientRect().width);
+    const r = await G.page.evaluate(() => new Promise(res => {
+      const p = document.querySelector('#nav .liquid path'); let max = 0, moving = false;
+      document.querySelector('#nav-calendario').click();
+      const t0 = performance.now();
+      const f = () => { max = Math.max(max, p.getBBox().width); moving ||= document.querySelector('#nav').dataset.liquid === 'moving';
+        if (performance.now() - t0 < 700) requestAnimationFrame(f); else res({ max, moving }); };
+      requestAnimationFrame(f);
+    }));
+    assert.ok(r.moving, 'stato moving');
+    assert.ok(r.max > itemW * 1.4, 'stretch ' + r.max + ' vs ' + itemW);
+    const endW = await G.page.evaluate(() => document.querySelector('#nav .liquid path').getBBox().width);
+    assert.ok(Math.abs(endW - itemW) < 2, 'contratta ' + endW);
+    const R = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    const rp = await R.newPage();
+    await rp.goto(WEB_URL + '/'); await rp.waitForSelector('html[data-ready="1"]');
+    await rp.click('#nav-calendario');
+    assert.equal(await rp.getAttribute('#nav', 'data-liquid'), 'idle');
+    assert.equal(await navColor(rp), '#E4DDF8');
+    await R.close();
+  });
+
+  await step('v3: Premi (spunta missione => stelline), Calendario (nuovo evento) e Spese (nuova spesa) persistono dopo reload', async () => {
+    await G.page.click('#nav-liste');
+    await G.page.click('.tab[data-kind=premi]');
+    assert.equal(await G.page.textContent('#goalCount'), '8 / 10');
+    await G.page.click('#items li.kit:nth-child(2) .kcb');
+    await waitFor(async () => (await G.page.textContent('#goalCount')) === '9 / 10', 'stelline 9');
+    await G.page.click('#nav-calendario');
+    await G.page.click('#eventOpen');
+    await G.page.fill('#evTitle', 'Recita di Natale');
+    await G.page.fill('#evTime', '17:15');
+    await G.page.click('#evSave');
+    await waitFor(async () => (await G.page.textContent('#agenda')).includes('Recita di Natale'), 'evento in agenda');
+    await G.page.click('#nav-spese');
+    const before = await G.page.textContent('#speseTotal');
+    await G.page.click('#expenseOpen');
+    await G.page.fill('#exText', 'Gelato');
+    await G.page.fill('#exAmount', '12,50');
+    await G.page.click('#exSave');
+    await waitFor(async () => (await G.page.textContent('#speseTotal')) !== before, 'totale aggiornato');
+    const cents = s => Number(s.replace(/[^0-9]/g, ''));
+    assert.equal(cents(await G.page.textContent('#speseTotal')) - cents(before), 1250);
+    await reload(G);
+    await G.page.click('#nav-calendario');
+    assert.ok((await G.page.textContent('#agenda')).includes('Recita di Natale'));
+    await G.page.click('#nav-spese');
+    assert.ok((await G.page.textContent('#expenses')).includes('Gelato'));
+  });
+
+  await step('v3: spazio famiglia condiviso via link #key=: un altro device riceve calendario e spese (cifrati sul relay)', async () => {
+    await G.page.click('#nav-altro');
+    await G.page.click('#famshareBtn');
+    famLink = await G.page.textContent('#famshareLink');
+    assert.match(famLink, /\/#key=k1\./);
+    const fk = await deriveKeys(parseKeyToken(extractKeyToken(famLink)).secret);
+    const blobs = await waitFor(async () => { const b = await relayBlobs(fk.roomId); return b.length ? b : null; }, 'blob famiglia');
+    for (const b of blobs) { const text = Buffer.from(b.data, 'base64').toString('latin1') + b.data; for (const w of ['Piscina', 'Gelato', 'Riunione', 'Mamma']) assert.ok(!text.includes(w), 'in chiaro: ' + w); }
+    const H = await newDevice('H');
+    await open(H); await setRelay(H);
+    await H.page.goto(famLink);
+    await waitFor(async () => { await H.page.click('#nav-calendario'); return (await H.page.textContent('#agenda')).includes('Recita di Natale'); }, 'calendario su H', 20000);
+    await H.page.click('#nav-spese');
+    assert.ok((await H.page.textContent('#expenses')).includes('Gelato'));
+    await H.ctx.close();
+  });
+
   await step('privacy sul filo: chiave/passphrase mai inviate (URL, header, body); relay riceve solo blob binari', async () => {
-    const secrets = [token, parseKeyToken(token).secret && Buffer.from(parseKeyToken(token).secret).toString('base64').replace(/=+$/, ''), 'frase molto segreta', 'Latte', 'Pane', 'Uova', 'Spesa', 'Documento-X'];
+    const secrets = [token, parseKeyToken(token).secret && Buffer.from(parseKeyToken(token).secret).toString('base64').replace(/=+$/, ''), 'frase molto segreta', 'Latte', 'Pane', 'Uova', 'Spesa', 'Documento-X', 'Piscina', 'Serata film', 'Bolletta luce', 'Recita di Natale', 'Gelato'];
     const relayReqs = wire.filter(w => w.url.startsWith(RELAY));
     assert.ok(relayReqs.length > 5);
     for (const w of wire) {

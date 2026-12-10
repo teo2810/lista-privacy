@@ -1,0 +1,193 @@
+// Logica "famiglia" pura (niente DOM): palette, date, importi, statistiche, dati demo. Testabile in Node.
+import { fv, recordsByPrefix, visibleItems, getField } from './merge.js';
+
+// Colore dominante di ogni schermata (indicatore liquido della nav).
+export const SCREEN_COLORS = {
+  oggi: '#FFD3C2',      // pesca
+  spesa: '#C9EFE0',     // menta
+  premi: '#FFE7A8',     // giallo
+  calendario: '#E4DDF8',// lilla
+  compiti: '#FFE2C4',   // albicocca
+  todo: '#CFE0FA',      // azzurro
+  lista: '#D3EDF7',     // celeste (liste personalizzate e scheda Nuova)
+  spese: '#DDEFC9',     // pistacchio
+  routine: '#F8DCE6',   // rosa
+  altro: '#ECE6DD',     // sabbia
+};
+
+export const KINDS = {
+  spesa: { label: 'Spesa', dot: '#1E9A6E', unit: 'presi' },
+  compiti: { label: 'Compiti', dot: '#E0A33A', unit: 'fatti' },
+  premi: { label: 'Premi', dot: '#F2B63D', unit: 'fatte' },
+  todo: { label: 'To-do', dot: '#5B8FC7', unit: 'fatti' },
+  lista: { label: 'Lista', dot: '#3FA3C2', unit: 'fatte' },
+};
+export const FAMILY_KIND = 'famiglia';
+
+export const PALETTE = [
+  { dot: '#E08A66', bg: '#F6D9CC', fg: '#9A4A2E' },
+  { dot: '#5B8FC7', bg: '#CFE0F2', fg: '#2E5A8A' },
+  { dot: '#D9B23A', bg: '#F7E8B8', fg: '#8A6A12' },
+  { dot: '#5FA873', bg: '#D4EBD8', fg: '#2F6E45' },
+  { dot: '#8A6FD1', bg: '#E4DDF8', fg: '#4A3C86' },
+  { dot: '#D9668F', bg: '#F8DCE6', fg: '#8A2E50' },
+  { dot: '#3FA3C2', bg: '#D3EDF7', fg: '#1F5E73' },
+  { dot: '#1E9A6E', bg: '#C9EFE0', fg: '#13664A' },
+];
+export const FAMILY_COLOR = { dot: '#1E9A6E', bg: '#E3F3EB', fg: '#13664A' };
+
+export const EXPENSE_CATS = [
+  { id: 'Alimentari', color: '#1E9A6E' },
+  { id: 'Casa', color: '#E0A33A' },
+  { id: 'Bambini', color: '#8A6FD1' },
+  { id: 'Salute', color: '#D9668F' },
+  { id: 'Altro', color: '#5B8FC7' },
+];
+export const catColor = id => (EXPENSE_CATS.find(c => c.id === id) || EXPENSE_CATS[EXPENSE_CATS.length - 1]).color;
+
+export function hashIndex(s, n) { let x = 0; for (const ch of String(s)) x = (x * 31 + ch.codePointAt(0)) >>> 0; return x % n; }
+
+/** Colori di una persona: dal membro della famiglia con quel nome, altrimenti da un hash del nome. */
+export function personColor(name, members = []) {
+  if (!name) return FAMILY_COLOR;
+  const m = members.find(x => x.name === name);
+  return PALETTE[m ? m.color % PALETTE.length : hashIndex(name, PALETTE.length)];
+}
+export const initial = name => (String(name || '?').trim()[0] || '?').toUpperCase();
+
+// ---- Date ---------------------------------------------------------------
+export const WEEKDAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+export const WD_SHORT = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
+export const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+const p2 = n => String(n).padStart(2, '0');
+export const ymd = d => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+export const hhmm = d => p2(d.getHours()) + ':' + p2(d.getMinutes());
+export function parseYmd(s) { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); }
+export function addDays(d, n) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; }
+export function daysBetween(a, b) { return Math.round((parseYmd(b) - parseYmd(a)) / 86400000); }
+export const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+export const longDate = d => (WEEKDAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()]).toUpperCase();
+export const shortDay = s => { const d = parseYmd(s); return WD_SHORT[d.getDay()] + ' ' + d.getDate(); };
+export function relDays(n) { return n === 0 ? 'oggi' : n === 1 ? 'domani' : n < 0 ? (n === -1 ? 'ieri' : (-n) + ' giorni fa') : 'tra ' + n + ' giorni'; }
+
+/** Griglia del mese (settimane da lunedì): [{ date:'YYYY-MM-DD', day, out }]. */
+export function monthGrid(year, month) {
+  const first = new Date(year, month, 1);
+  const start = addDays(first, -((first.getDay() + 6) % 7));
+  const last = new Date(year, month + 1, 0);
+  const cells = [];
+  for (let d = start; ; d = addDays(d, 1)) {
+    cells.push({ date: ymd(d), day: d.getDate(), out: d.getMonth() !== month });
+    if (cells.length % 7 === 0 && d >= last) break;
+  }
+  return cells;
+}
+
+// ---- Importi --------------------------------------------------------------
+export function formatEuro(cents) {
+  const neg = cents < 0; const c = Math.abs(Math.round(cents));
+  const int = String(Math.floor(c / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return (neg ? '- ' : '') + '€ ' + int + ',' + p2(c % 100);
+}
+/** "12,50" | "12.5" | "€ 1.234,56" -> centesimi, oppure null. */
+export function parseEuro(s) {
+  let t = String(s || '').replace(/[€\s]/g, '');
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  if (!/^-?\d+(\.\d{1,2})?$/.test(t)) return null;
+  return Math.round(Number(t) * 100);
+}
+
+// ---- Viste dei record famiglia ----------------------------------------------
+export function familyView(states) {
+  const all = p => states.flatMap(s => recordsByPrefix(s, p));
+  const members = all('m_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, name: fv(r, 'text'), color: fv(r, 'color', 0), kind: fv(r, 'kind') || 'adulto' }));
+  const events = all('e_').filter(r => fv(r, 'text') && fv(r, 'date')).map(r => ({ id: r.id, text: fv(r, 'text'), date: fv(r, 'date'), time: fv(r, 'time'), who: fv(r, 'who'), note: fv(r, 'note') }))
+    .sort((a, b) => (a.date + (a.time || '99') < b.date + (b.time || '99') ? -1 : 1));
+  const expenses = all('x_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), amount: fv(r, 'amount', 0), cat: fv(r, 'cat') || 'Altro', who: fv(r, 'who'), date: fv(r, 'date') }))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const routines = all('r_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), time: fv(r, 'time'), who: fv(r, 'who'), kind: fv(r, 'kind') || 'promemoria', mins: fv(r, 'mins', 0), date: fv(r, 'date'), icon: fv(r, 'icon'), note: fv(r, 'note') }))
+    .sort((a, b) => ((a.time || '99') < (b.time || '99') ? -1 : 1));
+  return { members, events, expenses, routines };
+}
+
+export function premiView(state) {
+  const kids = recordsByPrefix(state, 'kid_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, name: fv(r, 'text'), bonus: fv(r, 'stars', 0) }));
+  const missions = visibleItems(state);
+  for (const k of kids) {
+    k.stars = k.bonus + missions.filter(m => m.who === k.name && m.done).reduce((s, m) => s + (m.stars || 1), 0);
+    k.open = missions.filter(m => m.who === k.name && !m.done).length;
+  }
+  return { kids, missions, goal: getField(state, 'goal') || 'Premio', target: getField(state, 'target') || 10 };
+}
+
+export function monthExpenses(expenses, today) {
+  const pre = ymd(today).slice(0, 7);
+  const list = expenses.filter(e => (e.date || '').startsWith(pre));
+  const total = list.reduce((s, e) => s + e.amount, 0);
+  const byCat = new Map();
+  for (const e of list) byCat.set(e.cat, (byCat.get(e.cat) || 0) + e.amount);
+  const cats = [...byCat].map(([id, amount]) => ({ id, amount, color: catColor(id), pct: total > 0 ? Math.round((amount / total) * 100) : 0 }))
+    .sort((a, b) => b.amount - a.amount);
+  return { list, total, cats };
+}
+
+export const routineDone = (r, today) => r.date === ymd(today);
+
+/** Prossimo evento da adesso in poi (oggi dopo l'ora attuale, o nei giorni seguenti). */
+export function nextEvent(events, now) {
+  const t = ymd(now), h = hhmm(now);
+  return events.find(e => e.date > t || (e.date === t && (e.time || '23:59') >= h)) || null;
+}
+
+// ---- Dati demo (inventati) ---------------------------------------------------
+export function demoData(today = new Date()) {
+  const d = n => ymd(addDays(today, n));
+  let xmas = new Date(today.getFullYear(), 11, 25);
+  if (ymd(xmas) < ymd(today)) xmas = new Date(today.getFullYear() + 1, 11, 25);
+  const month = ymd(today).slice(0, 8);
+  const day = n => month + p2(Math.max(1, Math.min(today.getDate(), n)));
+  return {
+    lists: [
+      { kind: 'spesa', title: 'Spesa', items: [
+        { text: 'Latte', note: '1 confezione', who: 'Mamma' }, { text: 'Pane', note: '1 pagnotta' },
+        { text: 'Frutta', note: 'Banane, mele', who: 'Papà' }, { text: 'Detersivo', note: '1 flacone' },
+        { text: 'Yogurt', note: '2 vasetti', done: true }] },
+      { kind: 'compiti', title: 'Compiti', items: [
+        { text: 'Esercizi di matematica', note: 'Pagina 42', who: 'Nico' }, { text: 'Ricerca sugli animali', note: 'Per venerdì', who: 'Lia' },
+        { text: 'Disegno di Natale', note: 'Arte', who: 'Lia', done: true }] },
+      { kind: 'premi', title: 'Premi', goal: 'Serata film', target: 10,
+        kids: [{ name: 'Lia', stars: 7 }, { name: 'Nico', stars: 5 }],
+        items: [
+          { text: 'Rifare il letto', note: 'Ogni mattina', who: 'Lia', icon: '🛏️', stars: 1, done: true },
+          { text: 'Lavare i denti', note: 'Mattina e sera', who: 'Lia', icon: '🦷', stars: 1 },
+          { text: 'Leggere 10 minuti', note: 'Il libro della biblioteca', who: 'Lia', icon: '📚', stars: 2 },
+          { text: 'Riordinare i giochi', note: 'Prima di cena', who: 'Lia', icon: '🧸', stars: 1 },
+          { text: 'Apparecchiare la tavola', note: 'Per la cena', who: 'Nico', icon: '🍽️', stars: 1 },
+          { text: 'Annaffiare le piante', note: 'In salotto', who: 'Nico', icon: '🪴', stars: 1 }] },
+      { kind: 'todo', title: 'To-do', items: [
+        { text: 'Prenotare la revisione auto', note: 'Entro fine mese', who: 'Papà' },
+        { text: 'Rinnovare abbonamento bus', note: 'Fatto in tabaccheria', who: 'Mamma', done: true }] },
+    ],
+    members: [
+      { name: 'Mamma', color: 0, kind: 'adulto' }, { name: 'Papà', color: 1, kind: 'adulto' },
+      { name: 'Lia', color: 2, kind: 'bambino' }, { name: 'Nico', color: 3, kind: 'bambino' }],
+    events: [
+      { text: 'Piscina', date: d(0), time: '16:30', who: 'Nico', note: 'con Papà' },
+      { text: 'Riunione scuola', date: d(0), time: '18:00', who: 'Mamma' },
+      { text: 'Compleanno di Lia', date: d(2), time: '', who: 'Lia', note: 'Lista regali collegata' },
+      { text: 'Dentista', date: d(5), time: '09:00', who: 'Papà' },
+      { text: 'Natale', date: ymd(xmas), time: '', who: '', note: 'Tutta la famiglia' }],
+    expenses: [
+      { text: 'Spesa settimanale', amount: 9840, cat: 'Alimentari', who: 'Mamma', date: day(2) },
+      { text: 'Mercato', amount: 4579, cat: 'Alimentari', who: 'Papà', date: day(5) },
+      { text: 'Supermercato', amount: 9000, cat: 'Alimentari', who: 'Mamma', date: day(9) },
+      { text: 'Bolletta luce', amount: 8546, cat: 'Casa', who: 'Papà', date: day(3) },
+      { text: 'Lampadine e pile', amount: 4000, cat: 'Casa', who: 'Papà', date: day(7) },
+      { text: 'Libri di scuola', amount: 5855, cat: 'Bambini', who: 'Mamma', date: day(8) }],
+    routines: [
+      { text: 'Preparare lo zaino', time: '07:30', who: 'Nico', kind: 'promemoria', icon: '🎒', date: d(0) },
+      { text: 'Timer schermo', time: '18:00', who: 'Nico', kind: 'timer', mins: 30, icon: '⏱️' },
+      { text: 'Sciroppo', time: '20:00', who: 'Lia', kind: 'promemoria', icon: '💊', note: 'promemoria locale' }],
+  };
+}

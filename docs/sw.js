@@ -1,7 +1,8 @@
-// Service worker: app shell offline. 07a69e939019 viene sostituito da scripts/build.mjs (hash dei file).
-const CACHE = 'liste-07a69e939019';
+// Service worker: app shell offline. 1dda9a4932a2 viene sostituito da scripts/build.mjs (hash dei file).
+const CACHE = 'liste-1dda9a4932a2';
 const ASSETS = ['./', './index.html', './style.css', './config.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png',
-  './src/app.js', './src/crypto.js', './src/merge.js', './src/store.js', './src/sync.js'];
+  './fonts/nunito-latin.woff',
+  './src/app.js', './src/crypto.js', './src/merge.js', './src/store.js', './src/sync.js', './src/dom.js', './src/liquid.js', './src/family.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

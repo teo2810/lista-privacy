@@ -2,30 +2,32 @@
 <html lang="it">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <title>Liste Privacy</title>
+  <title>Liste Privacy · organizzatore di famiglia</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon-192.png">
-  <meta name="theme-color" content="#07090c">
+  <meta name="theme-color" content="#FFF9F3">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <header>
-    <h1>Liste Privacy</h1>
-    <span id="status" class="pill" role="status">Solo locale</span>
-    <button id="settingsBtn" class="ghost" aria-label="Impostazioni">⚙</button>
-  </header>
-  <main id="app"></main>
+  <main id="app" aria-live="polite"></main>
+  <nav id="nav" class="nav" aria-label="Sezioni">
+    <button class="nv" id="nav-oggi" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg><span>Oggi</span></button>
+    <button class="nv" id="nav-liste" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.4" fill="currentColor"/><circle cx="4.5" cy="12" r="1.4" fill="currentColor"/><circle cx="4.5" cy="18" r="1.4" fill="currentColor"/></svg><span>Liste</span></button>
+    <button class="nv" id="nav-calendario" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Calendario</span></button>
+    <button class="nv" id="nav-spese" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg><span>Spese</span></button>
+    <button class="nv" id="nav-altro" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg><span>Altro</span></button>
+  </nav>
   <dialog id="settings">
     <form method="dialog" id="settingsForm">
       <h2>Impostazioni</h2>
-      <label>Server di sync (relay)
+      <label class="fl"><span class="fll">Server di sync (relay)</span>
         <input id="relayInput" type="url" placeholder="https://…workers.dev" autocomplete="off">
       </label>
       <p class="hint">Il relay vede solo blob cifrati. Vuoto = solo locale.</p>
-      <div class="row"><button id="settingsSave" value="save">Salva</button><button value="cancel" class="ghost">Chiudi</button></div>
+      <div class="btnrow"><button id="settingsSave" value="save">Salva</button><button value="cancel" class="soft">Chiudi</button></div>
     </form>
   </dialog>
   <noscript>Serve JavaScript.</noscript>

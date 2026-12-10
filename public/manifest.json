@@ -1,13 +1,13 @@
 {
   "name": "Liste Privacy",
   "short_name": "Liste",
-  "description": "Liste condivise local-first con cifratura end-to-end",
+  "description": "Organizzatore di famiglia local-first con cifratura end-to-end: liste, premi, calendario, spese e routine",
   "lang": "it",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#07090c",
-  "theme_color": "#3ee0a0",
+  "background_color": "#FFF9F3",
+  "theme_color": "#FFF9F3",
   "icons": [
     { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

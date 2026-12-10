@@ -18,14 +18,29 @@ Stato: **base funzionante in locale, NON ancora deployata** (vedi checklist).
 - **Offline**: service worker con precache della shell (id di build = hash dei file) e stale-while-revalidate sul solo same-origin; il relay non passa mai dalla cache.
 - **UI**: DOM costruito con `textContent` (nessun `innerHTML` con dati utente) + CSP restrittiva in `public/_headers`.
 
+## Interfaccia v3 · organizzatore di famiglia
+
+Stile pastello adatto ai bambini (crema #FFF9F3, card bianche, angoli morbidi, testi grandi, tap target da 48 px), font Nunito incluso (OFL, `public/fonts/`).
+
+- **Oggi**: data, voci aperte, eventi di oggi, promemoria, prossimo evento, membri della famiglia (badge = missioni da fare), card Liste / Calendario / Spese / Routine. Niente meteo.
+- **Liste**: schede Spesa, Compiti, Premi, To-do e **Nuova** (crea con tipo e passphrase facoltativa, oppure unisciti con link/chiave). Ogni lista è una stanza cifrata con la sua chiave; card «Condividi cifrata» con «Copia link».
+- **Premi**: stelline per bambino, barra verso il premio (es. «Serata film»), missioni con spunta tonda da 48 px.
+- **Calendario**: mese con puntini colorati per persona, filtro per persona, agenda del giorno e prossimi eventi.
+- **Spese**: totale del mese, ripartizione per categoria, nuova spesa. **Routine**: timer (locale) e promemoria giornalieri. **Altro**: membri, condivisione della famiglia, relay, dati demo.
+- **Barra in basso** Oggi · Liste · Calendario · Spese · Altro con **indicatore liquido** (`src/liquid.js`): pillola SVG dietro voci di uguale larghezza; il bordo anteriore parte subito, la coda resta indietro (goccia con strozzatura e gradiente dal vecchio al nuovo colore), poi recupera con un leggero rimbalzo, ~420 ms. Colore = dominante della schermata (Oggi #FFD3C2, Spesa #C9EFE0, Premi #FFE7A8, Calendario #E4DDF8, Compiti #FFE2C4, To-do #CFE0FA, Spese #DDEFC9, Routine #F8DCE6, Altro #ECE6DD). Con `prefers-reduced-motion` salta senza allungarsi.
+
+**Dati famiglia**: membri, eventi, spese e routine vivono in una stanza cifrata «famiglia» (stesso formato di record LWW, stesso sync a delta cifrati, condivisibile da Altro con `#key=`). Id dei record con prefisso (`m_`, `e_`, `x_`, `r_`, `kid_`): non sono voci di lista. Le liste esistenti restano intatte (tipo assente = lista generica). I dati demo (`Altro → Carica dati demo`) sono inventati e si aggiungono senza toccare i dati esistenti.
+
+Screenshot/verifica sotto sottopercorso: `npm run build && node scripts/screens.mjs [cartella]` (serve `dist/` sotto `/lista-privacy/`, controlla 404, errori console, SW e manifest).
+
 ## Struttura
 
 ```
 public/            index.html, style.css, manifest.json, sw.js, config.js, icone, _headers
-src/               crypto.js, merge.js, sync.js, store.js, app.js (ES modules, zero dipendenze)
+src/               crypto.js, merge.js, sync.js, store.js, app.js, family.js, liquid.js, dom.js (ES modules, zero dipendenze)
 worker/            worker.js (relay) + wrangler.toml
-scripts/           build.mjs (public+src -> dist, id build nel SW), serve.mjs, gen-icons.mjs
-tests/unit/        crypto, merge, sync (relay finto), IndexedDB (fake-indexeddb)
+scripts/           build.mjs (public+src -> dist, id build nel SW), serve.mjs, gen-icons.mjs, screens.mjs
+tests/unit/        crypto, merge, sync (relay finto), IndexedDB (fake-indexeddb), famiglia + indicatore
 tests/e2e/run.mjs  Worker reale (wrangler dev) + Chrome headless
 ```
 
