@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Liste Privacy</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <meta name="theme-color" content="#07090c">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <h1>Liste Privacy</h1>
+    <span id="status" class="pill" role="status">Solo locale</span>
+    <button id="settingsBtn" class="ghost" aria-label="Impostazioni">⚙</button>
+  </header>
+  <main id="app"></main>
+  <dialog id="settings">
+    <form method="dialog" id="settingsForm">
+      <h2>Impostazioni</h2>
+      <label>Server di sync (relay)
+        <input id="relayInput" type="url" placeholder="https://…workers.dev" autocomplete="off">
+      </label>
+      <p class="hint">Il relay vede solo blob cifrati. Vuoto = solo locale.</p>
+      <div class="row"><button id="settingsSave" value="save">Salva</button><button value="cancel" class="ghost">Chiudi</button></div>
+    </form>
+  </dialog>
+  <noscript>Serve JavaScript.</noscript>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "lista-privacy-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PWA local-first + E2EE per liste condivise",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "npm run build && node scripts/serve.mjs",
+    "relay:dev": "wrangler dev -c worker/wrangler.toml --port 8787",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test": "npm run test:unit && npm run test:e2e"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
+    "playwright-core": "^1.65.2",
+    "wrangler": "^4.173.0"
+  }
+}
