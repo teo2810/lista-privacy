@@ -119,6 +119,34 @@ test('checkAmount: rifiuta 0, negativi, non numeri e oltre il limite (messaggi i
   assert.ok(MAX_EXPENSE_CENTS < 1e10, 'il limite UI sta sotto il clamp dei dati (nessun taglio silenzioso)');
 });
 
+test('importi con il punto delle migliaia: «1.000» = 1000, «1.000.000» = 1000000; virgola decimale invariata', () => {
+  assert.equal(parseEuro('1.000'), 100000);
+  assert.equal(parseEuro('1.000.000'), 100000000);
+  assert.equal(parseEuro('€ 2.500'), 250000);
+  assert.equal(parseEuro('12.345.678'), 1234567800);
+  assert.equal(parseEuro('1.000,50'), 100050);
+  assert.equal(parseEuro('1.000.000,00'), 100000000);
+  assert.equal(parseEuro('1.234,56'), 123456);
+  assert.equal(parseEuro('12,5'), 1250);
+  // punto con 1-2 cifre dopo = decimale (come prima)
+  assert.equal(parseEuro('1.5'), 150);
+  assert.equal(parseEuro('1.50'), 150);
+  assert.equal(parseEuro('0.5'), 50);
+  // gruppi non validi
+  assert.equal(parseEuro('1.00.000'), null);
+  assert.equal(parseEuro('1.2345'), null);
+  assert.equal(parseEuro('1,234,5'), null);
+  assert.equal(parseEuro('1.000,'), null);
+  // limite e 0/negativi restano come prima
+  assert.equal(checkAmount(parseEuro('1.000.000')), '');
+  assert.match(checkAmount(parseEuro('1.000.000,01')), /troppo alto/);
+  assert.equal(parseEuro('1.000.001'), 100000100);
+  assert.match(checkAmount(parseEuro('1.000.001')), /troppo alto/);
+  assert.match(checkAmount(parseEuro('0.000')), /maggiore di zero/);
+  assert.equal(parseEuro('-1.000'), -100000);
+  assert.match(checkAmount(parseEuro('-1.000')), /negativo/);
+});
+
 test('persona mostrata una sola volta: titolo che la contiene, nota uguale al ripiego, maiuscole', () => {
   assert.equal(mentions('Compleanno di Lia', 'Lia'), true);
   assert.equal(mentions('Compleanno di Lia', 'lia'), true);

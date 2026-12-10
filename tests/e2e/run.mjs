@@ -557,6 +557,101 @@ try {
     }
   });
 
+  await step('v3 giro 2: schede Liste (To-do compreso) tutte intere e non coperte dal «+» a 320/360/390/414, anche con 6 liste; «+» >= 48 sempre visibile', async () => {
+    await G.page.click('#nav-liste');
+    const created = [];
+    for (const name of ['Gita', 'Festa']) {
+      await G.page.click('#tab-new');
+      await G.page.fill('#newTitle', name); await G.page.click('#newList');
+      await waitFor(async () => (await G.page.$$eval('.tabs .tab', t => t.map(x => x.textContent))).some(x => x.startsWith(name)), 'lista ' + name);
+      created.push(name);
+    }
+    assert.equal((await G.page.$$('.tabs .tab')).length, 6);
+    for (const w of [320, 360, 390, 414]) {
+      await G.page.setViewportSize({ width: w, height: 844 }); await G.page.waitForTimeout(250);
+      const r = await G.page.evaluate(() => {
+        const plus = document.querySelector('#tab-new').getBoundingClientRect();
+        const hit = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
+        const tabs = [...document.querySelectorAll('.tabs .tab')].map(t => {
+          const b = t.getBoundingClientRect(); const tl = t.querySelector('.tl');
+          const overlap = !(b.right <= plus.left + 0.5 || b.left >= plus.right - 0.5 || b.bottom <= plus.top + 0.5 || b.top >= plus.bottom - 0.5);
+          const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+          const top = document.elementFromPoint(cx, cy);
+          return { t: t.textContent.trim(), inside: b.left >= 0 && b.right <= innerWidth + 0.5, overlap, hittable: !!top && (top === t || t.contains(top)), ell: tl.scrollWidth > tl.clientWidth + 1 };
+        });
+        const tabsBox = document.querySelector('.tabs');
+        return { tabs, plus: { inside: plus.left >= 0 && plus.right <= innerWidth + 0.5, w: plus.width, h: plus.height, hit: !!hit && (hit === document.querySelector('#tab-new') || document.querySelector('#tab-new').contains(hit)) },
+          tabsScroll: tabsBox.scrollWidth > tabsBox.clientWidth + 1, hscroll: document.documentElement.scrollWidth > innerWidth };
+      });
+      assert.equal(r.tabs.length, 6);
+      assert.ok(r.tabs.some(t => t.t.startsWith('To-do')), 'To-do presente');
+      const bad = r.tabs.filter(t => !t.inside || t.overlap || !t.hittable || t.ell);
+      assert.deepEqual(bad, [], 'schede non intere/coperte a ' + w + ': ' + JSON.stringify(bad));
+      assert.ok(r.plus.inside && r.plus.w >= 48 && r.plus.h >= 48 && r.plus.hit, '«+» a ' + w + ': ' + JSON.stringify(r.plus));
+      assert.equal(r.tabsScroll, false, 'scorrimento orizzontale delle schede a ' + w);
+      assert.equal(r.hscroll, false, 'scorrimento orizzontale pagina a ' + w);
+    }
+    // To-do si apre con un tap diretto (senza scorrere) a 360
+    await G.page.setViewportSize({ width: 360, height: 844 });
+    await G.page.click('.tabs .tab[data-kind=todo]');
+    await waitFor(async () => (await G.page.textContent('#listTitle')) === 'To-do', 'To-do aperto');
+    // il «+» apre ancora il form Nuova lista
+    await G.page.click('#tab-new');
+    assert.ok(await G.page.isVisible('#newForm'));
+    await G.page.setViewportSize({ width: 420, height: 800 });
+  });
+
+  await step('v3 giro 2: sottotitolo «N liste · condivise con la famiglia» su una riga a 320/360/390/414; intestazioni senza sovrapposizioni', async () => {
+    for (const w of [320, 360, 390, 414]) {
+      await G.page.setViewportSize({ width: w, height: 844 });
+      for (const nav of ['#nav-liste', '#nav-calendario', '#nav-spese', '#nav-altro']) {
+        await G.page.click(nav); await G.page.waitForTimeout(200);
+        const r = await G.page.evaluate(() => {
+          const sub = document.querySelector('.top .sub'); const h1 = document.querySelector('.top .h1');
+          const lh = parseFloat(getComputedStyle(sub).fontSize) * 1.6;
+          const boxes = [...document.querySelectorAll('.top > *')].map(e => { const b = e.getBoundingClientRect(); return { c: e.className, l: b.left, r: b.right, t: b.top, b: b.bottom }; });
+          let overlap = false;
+          for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) { const a = boxes[i], b = boxes[j]; if (!(a.r <= b.l + 0.5 || a.l >= b.r - 0.5 || a.b <= b.t + 0.5 || a.t >= b.b - 0.5)) overlap = true; }
+          return { sub: sub.textContent, subOneLine: sub.getBoundingClientRect().height < lh && sub.scrollWidth <= sub.clientWidth + 1, h1Lines: Math.round(h1.getBoundingClientRect().height / (parseFloat(getComputedStyle(h1).fontSize) * 1.3)), overlap, h1h: h1.getBoundingClientRect().height, h1w: h1.getBoundingClientRect().width, subh: sub.getBoundingClientRect().height, boxes };
+        });
+        assert.ok(r.subOneLine, 'sottotitolo su più righe a ' + w + ' in ' + nav + ': ' + r.sub);
+        assert.equal(r.h1Lines, 1, 'titolo su più righe a ' + w + ' in ' + nav);
+        assert.equal(r.overlap, false, 'sovrapposizione intestazione a ' + w + ' in ' + nav);
+      }
+    }
+    await G.page.setViewportSize({ width: 420, height: 800 });
+  });
+
+  await step('v3 giro 2: Spese accetta «1.000» e «1.000.000» (punto delle migliaia) e salva 1000 / 1000000', async () => {
+    await G.page.click('#nav-spese');
+    for (const [amt, shown] of [['1.000', '€ 1.000,00'], ['1.000.000', '€ 1.000.000,00'], ['2.500,50', '€ 2.500,50']]) {
+      if (!(await G.page.$('#expenseForm'))) await G.page.click('#expenseOpen');
+      const n0 = (await G.page.$$('#expenses li.exp')).length;
+      await G.page.fill('#exText', 'Migliaia ' + amt); await G.page.fill('#exAmount', amt); await G.page.click('#exSave');
+      await waitFor(async () => (await G.page.$$('#expenses li.exp')).length === n0 + 1, 'spesa ' + amt);
+      const row = await G.page.$$eval('#expenses li.exp', (els, a) => els.find(x => x.querySelector('.nm')?.textContent === 'Migliaia ' + a)?.querySelector('.amt')?.textContent, amt);
+      assert.equal(row, shown, 'importo salvato per ' + amt);
+    }
+    if (await G.page.$('#expenseForm')) await G.page.click('#expenseOpen');
+  });
+
+  await step('v3 giro 2: chip persona del Calendario tutti interi dentro lo schermo a 360/390/414 (>= 44 px)', async () => {
+    await G.page.click('#nav-calendario');
+    for (const w of [320, 360, 390, 414]) {
+      await G.page.setViewportSize({ width: w, height: 844 }); await G.page.waitForTimeout(250);
+      const chips = await G.page.$$eval('.chips .chip', els => els.map(e => { const b = e.getBoundingClientRect(); return { t: e.textContent.trim(), l: Math.round(b.left), r: Math.round(b.right), w: Math.round(b.width), h: Math.round(b.height) }; }));
+      assert.equal(chips.length, 5);
+      const out = chips.filter(c => c.l < 0 || c.r > w || c.h < 44 || c.w < 44);
+      if (w >= 360) assert.deepEqual(out, [], 'chip fuori/piccoli a ' + w);
+      else assert.deepEqual(chips.filter(c => c.r > w || c.l < 0), [], 'chip fuori a 320 (vanno a capo, ma interi)');
+      assert.equal(await G.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }
+    await G.page.click('.chips .chip[data-who="Nico"]');
+    assert.equal(await G.page.getAttribute('.chips .chip[data-who="Nico"]', 'aria-pressed'), 'true');
+    await G.page.click('.chips .chip:first-child');
+    await G.page.setViewportSize({ width: 420, height: 800 });
+  });
+
   await step('nessun errore JS/console durante i flussi', async () => {
     const real = errors.filter(e => !/Failed to load resource.*(offline|ERR_INTERNET_DISCONNECTED)|net::ERR_INTERNET_DISCONNECTED|Failed to fetch/i.test(e));
     assert.deepEqual(real, []);

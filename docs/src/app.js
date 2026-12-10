@@ -250,11 +250,10 @@ async function loadDemo() {
 
 const avatar = (name, members, cls = 'a22') => { const c = personColor(name, members); return h('div', { class: cls, style: { background: c.bg, color: c.fg }, title: name }, initial(name)); };
 const dot = color => h('span', { class: 'dot', style: { background: color } });
-function topBar({ back, title, bold, sub, pill }) {
-  return h('div', { class: 'top' },
+function topBar({ back, title, bold, sub, pill, extra }) {
+  return h('div', { class: 'top' + (back ? ' has-back' : '') + (extra ? ' has-extra' : '') },
     back ? h('button', { id: back.id, class: 'back', 'aria-label': 'Indietro', onclick: back.fn }, icon('back', { size: 18, width: 2.6 })) : null,
-    h('div', { class: 'tt' }, h('h1', { class: 'h1' }, title, bold ? h('b', {}, bold) : null), sub ? h('div', { class: 'sub' }, sub) : null),
-    pill || null);
+    h('h1', { class: 'h1' }, title, bold ? h('b', {}, bold) : null), extra || null, pill || null, sub ? h('div', { class: 'sub' }, sub) : null);
 }
 function whoOptions(members, sel = '', none = 'Nessuno') {
   return [h('option', { value: '' }, none), ...members.map(m => { const o = h('option', { value: m.name }, m.name); if (m.name === sel) o.selected = true; return o; })];
@@ -418,19 +417,20 @@ function renderListe() {
   const ul = userLists();
   if (currentId && (!lists.has(currentId) || isFamily(lists.get(currentId)))) currentId = null;
   const wrap = h('div', { class: 'screen s-liste' });
-  wrap.append(topBar({ back: { id: 'backBtn', fn: () => go('oggi') }, title: 'Le mie ', bold: 'liste',
-    sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill() }));
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
   for (const l of ul) {
     const k = listKind(l);
     const sel = l.id === currentId;
     const open = visibleItems(l.state).filter(i => !i.done).length;
     tabs.append(h('button', { class: 'tab' + (sel ? ' on' : ''), role: 'tab', 'aria-selected': String(sel), 'data-id': l.id, 'data-kind': k, onclick: () => openList(l.id) },
-      k === 'premi' && sel ? starIcon(16) : null, listLabel(l), k === 'premi' ? (sel ? null : h('span', { class: 'k' }, '⭐')) : h('span', { class: 'k' }, String(open))));
+      k === 'premi' && sel ? starIcon(16) : null, h('span', { class: 'tl' }, listLabel(l)), k === 'premi' ? (sel ? null : h('span', { class: 'k' }, '⭐')) : h('span', { class: 'k' }, String(open))));
   }
-  // «+ Nuova» fuori dalla fascia scorrevole: sempre visibile, anche con molte liste e a 320-390 px
-  wrap.append(h('div', { class: 'tabrow' }, tabs,
-    h('button', { id: 'tab-new', class: 'newbtn' + (currentId ? '' : ' on'), 'aria-label': 'Nuova lista', title: 'Nuova lista', 'aria-pressed': String(!currentId), onclick: () => go('liste', null) }, icon('plus', { size: 24, width: 3 }))));
+  // «+ Nuova» (48 px) nell'intestazione, accanto al badge: sempre visibile e non toglie spazio alle schede,
+  // che vanno a capo a tutta larghezza (niente scorrimento orizzontale, niente schede tagliate)
+  const newBtn = h('button', { id: 'tab-new', class: 'newbtn' + (currentId ? '' : ' on'), 'aria-label': 'Nuova lista', title: 'Nuova lista', 'aria-pressed': String(!currentId), onclick: () => go('liste', null) }, icon('plus', { size: 24, width: 3 }));
+  wrap.append(topBar({ back: { id: 'backBtn', fn: () => go('oggi') }, title: 'Le mie ', bold: 'liste',
+    sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill(), extra: newBtn }));
+  wrap.append(h('div', { class: 'tabrow' }, tabs));
   if (currentId) {
     const l = lists.get(currentId);
     wrap.append(listKind(l) === 'premi' ? renderPremi(l) : renderList(l));

@@ -35,9 +35,17 @@ ul { list-style: none; padding: 0; margin: 0; }
 .pill { position: relative; display: inline-flex; align-items: center; gap: 6px; background: #E4DDF8; color: #4A3C86; border-radius: 999px; padding: 7px 12px; font-size: 12.5px; font-weight: 800; white-space: nowrap; flex: none; }
 .pill.ok { background: #D8F3E3; color: #13664A; }
 .pill.err { background: #FBDDE3; color: #8A2E50; }
-.top { display: flex; align-items: center; gap: 12px; padding: 14px 18px 0; }
-.top .tt { min-width: 0; flex: 1; }
-.top .pill { margin-left: auto; }
+/* griglia: riga 1 = (indietro) titolo + badge; riga 2 = sottotitolo che usa anche lo spazio sotto il badge -> una riga sola a 320-414 px */
+.top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 2px; padding: 14px 18px 0; }
+.top.has-back { grid-template-columns: auto minmax(0, 1fr) auto; }
+.top.has-back.has-extra { grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px; }
+/* Liste: intestazione compatta (meno padding e spazi) così «Le mie liste» resta su una riga anche con badge «Sincronizzato» a 390 px */
+.top.has-extra { padding-left: 12px; padding-right: 12px; column-gap: 6px; }
+.top.has-extra .pill { padding-left: 9px; padding-right: 9px; gap: 4px; }
+.top .h1 { min-width: 0; }
+.top .sub { grid-column: 1 / -1; margin-top: 0; white-space: nowrap; }
+.top.has-back .sub { grid-column: 2 / -1; }
+.top .pill { justify-self: end; }
 .back { width: 48px; height: 48px; min-height: 48px; padding: 0; border-radius: 14px; background: #fff; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(20,40,32,.06); color: #2B2A33; flex: none; }
 
 /* hero Oggi */
@@ -95,12 +103,14 @@ ul { list-style: none; padding: 0; margin: 0; }
 .start h2 { font-size: 18px; } .start p { font-size: 14px; color: #4A5852; margin-top: 4px; line-height: 1.35; }
 
 /* liste */
-.tabrow { display: flex; align-items: center; gap: 8px; padding: 16px 16px 4px 0; }
-.tabs { display: flex; gap: 8px; padding: 0 0 0 16px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* schede delle liste su una o più righe a tutta larghezza (niente scorrimento orizzontale): tutte visibili anche a 320 px e con 5-6 liste */
+.tabrow { display: block; padding: 16px 16px 0; }
+.tabs { display: block; padding: 0; }
 .newbtn { width: 48px; height: 48px; min-height: 48px; padding: 0; flex: none; border-radius: 50%; background: #FFD3C2; color: #6B3320; display: grid; place-items: center; box-shadow: 0 2px 8px rgba(107,51,32,.18); }
 .newbtn.on { background: #FFB89C; box-shadow: 0 0 0 3px #fff, 0 0 0 5px #FFB89C; }
-.tabs::-webkit-scrollbar { display: none; }
-.tab { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 13px; min-height: 48px; border-radius: 999px; background: #fff; font-size: 13.5px; font-weight: 800; color: var(--ink2); white-space: nowrap; box-shadow: 0 1px 4px rgba(20,40,32,.05); }
+/* larghezza naturale del testo: se non ci stanno vanno a capo intere (niente schede stirate) */
+.tab { display: inline-flex; vertical-align: top; margin: 0 6px 8px 0; max-width: 100%; align-items: center; justify-content: center; gap: 5px; padding: 9px 10px; min-height: 48px; border-radius: 999px; background: #fff; font-size: 13.5px; font-weight: 800; color: var(--ink2); white-space: nowrap; box-shadow: 0 1px 4px rgba(20,40,32,.05); overflow: hidden; }
+.tab > .tl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab.on { background: #FFE3A3; color: #5A3E00; }
 .tab .k { font-size: 11.5px; opacity: .75; }
 .lhead { margin: 10px 16px 0; border-radius: 34px; background: linear-gradient(150deg,#D3EDF7,#DCEFE6); color: #2B2A33; padding: 18px 20px; }
@@ -196,9 +206,9 @@ ul { list-style: none; padding: 0; margin: 0; }
 .kcb.play { background: #FFE3A3; border-color: #FFE3A3; }
 
 /* calendario */
-.chips { display: flex; gap: 8px; padding: 14px 16px 0; overflow-x: auto; scrollbar-width: none; }
-.chips::-webkit-scrollbar { display: none; }
-.chip { min-height: 48px; padding: 8px 15px; border-radius: 999px; background: #fff; font-size: 13px; color: var(--ink2); display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; box-shadow: 0 1px 4px rgba(20,40,32,.04); }
+/* chip persona su più righe se serve: tutti visibili senza scorrere (anche a 320 px) */
+.chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 14px 16px 0; }
+.chip { min-height: 48px; padding: 8px 9px; border-radius: 999px; background: #fff; font-size: 13px; color: var(--ink2); display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; box-shadow: 0 1px 4px rgba(20,40,32,.04); }
 .chip.on { background: #E4DDF8; color: #3B2F73; }
 .cal { margin: 12px 16px 0; background: #fff; border-radius: 28px; padding: 8px 12px 10px; box-shadow: var(--shadow); }
 .calh { display: flex; justify-content: space-between; align-items: center; padding: 0 0 4px; font-size: 17px; font-weight: 800; }
@@ -270,8 +280,9 @@ dialog::backdrop { background: rgba(43,42,51,.35); }
 dialog h2 { font-size: 20px; margin-bottom: 6px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-/* sotto 360 px il badge (identico ovunque) si riduce al lucchetto: il testo resta per gli screen reader */
-@media (max-width: 359px) {
+/* sotto 375 px il badge (identico ovunque) si riduce al lucchetto: il testo resta per gli screen reader.
+   Serve anche in Liste, dove il «+» sta nell'intestazione, perché «Le mie liste» resti su una riga a 360 px. */
+@media (max-width: 374px) {
   .pill { width: 40px; height: 40px; padding: 0; justify-content: center; }
   .pill .pt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }

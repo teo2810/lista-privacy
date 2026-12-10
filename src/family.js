@@ -106,7 +106,7 @@ export function formatEuro(cents) {
   const int = String(Math.floor(c / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return (neg ? '- ' : '') + '€ ' + int + ',' + p2(c % 100);
 }
-/** "12,50" | "12.5" | "€ 1.234,56" -> centesimi, oppure null. */
+/** "12,50" | "12.5" | "€ 1.234,56" | "1.000" | "1.000.000" -> centesimi, oppure null. */
 export const MAX_EXPENSE_CENTS = 100000000; // € 1.000.000,00 per singola spesa (ben sotto il limite dei dati)
 /** Messaggio in italiano se l'importo (centesimi) non è accettabile, altrimenti ''. */
 export function checkAmount(cents) {
@@ -116,12 +116,29 @@ export function checkAmount(cents) {
   if (cents > MAX_EXPENSE_CENTS) return 'Importo troppo alto: il massimo per una spesa è ' + formatEuro(MAX_EXPENSE_CENTS) + '. Non è stato salvato.';
   return '';
 }
+/** Gruppi delle migliaia validi: "123", "1.234", "1.234.567" (primo gruppo 1-3 cifre, gli altri esattamente 3). */
+const THOUSANDS = /^\d{1,3}(\.\d{3})+$/;
+const PLAIN = /^\d+$/;
 export function parseEuro(s) {
-  let t = String(s || '').replace(/[€\s]/g, '');
+  let t = String(s || '').replace(/[€\s\u00a0\u202f']/g, '');
   if (!t) return null;
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
-  if (!/^-?\d+(\.\d{1,2})?$/.test(t)) return null;
-  return Math.round(Number(t) * 100);
+  let sign = 1;
+  if (t[0] === '-' || t[0] === '\u2212') { sign = -1; t = t.slice(1); }
+  let euros;
+  if (t.includes(',')) {
+    // virgola = decimali (1-2 cifre); i punti prima sono separatori delle migliaia
+    const parts = t.split(',');
+    if (parts.length !== 2 || !/^\d{1,2}$/.test(parts[1])) return null;
+    if (!(PLAIN.test(parts[0]) || THOUSANDS.test(parts[0]))) return null;
+    euros = parts[0].replace(/\./g, '') + '.' + parts[1];
+  } else if (THOUSANDS.test(t)) {
+    // punto seguito da gruppi di esattamente 3 cifre = separatore delle migliaia: "1.000" -> 1000, "1.000.000" -> 1000000
+    euros = t.replace(/\./g, '');
+  } else if (/^\d+(\.\d{1,2})?$/.test(t)) {
+    // punto con 1-2 cifre dopo = decimale (comportamento precedente): "12.5", "1.50"
+    euros = t;
+  } else return null;
+  return sign * Math.round(Number(euros) * 100);
 }
 
 // ---- Viste dei record famiglia ----------------------------------------------
