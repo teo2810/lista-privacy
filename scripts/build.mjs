@@ -1,7 +1,7 @@
 // Copia public/ e src/ in dist/ e inserisce l'id di build (hash dei file) nel service worker.
 import { cpSync, rmSync, readFileSync, writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,7 +18,7 @@ function walk(dir) {
   });
 }
 const hash = createHash('sha256');
-for (const f of walk(dist)) if (!f.endsWith('sw.js')) hash.update(f).update(readFileSync(f));
+for (const f of walk(dist)) if (!f.endsWith('sw.js')) hash.update(relative(dist, f).split(sep).join('/')).update(readFileSync(f));
 const id = hash.digest('hex').slice(0, 12);
 const swPath = join(dist, 'sw.js');
 writeFileSync(swPath, readFileSync(swPath, 'utf8').replaceAll('__BUILD_ID__', id));

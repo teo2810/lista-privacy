@@ -583,6 +583,83 @@ try {
     await p.click('#setBack');
   });
 
+  await step('v5 QA1: testo privacy onesto, Premi senza form «Aggiungi un bambino», import (demo disattivata, Meteo ripristinato, stanze scartate), Premi non troncato a 390/375', async () => {
+    const fs = await import('node:fs/promises');
+    const p = G.page;
+    await p.setViewportSize({ width: 390, height: 844 });
+    // 1 testo privacy
+    const M2 = await newDevice('M2'); await open(M2); await openSettings(M2.page);
+    assert.equal(await M2.page.textContent('#rowLocal .sb'), 'Dati solo su questo dispositivo');
+    assert.ok(!(await M2.page.textContent('#app')).includes('Dati cifrati su questo dispositivo'));
+    // 2 Premi: nessun form inline per aggiungere un bambino; con lista vuota il richiamo apre «Aggiungi»
+    await p.click('#nav-liste'); await p.click('.ltile[data-kind=premi]');
+    await p.click('#premiEdit');
+    assert.equal(await p.$('#kidForm'), null); assert.equal(await p.$('#kidInput'), null);
+    assert.ok(await p.$('#goalForm'), 'premio da raggiungere resta');
+    assert.ok(!(await p.textContent('#app')).includes('Aggiungi un bambino'));
+    await p.click('#premiEdit');
+    await gotoNew(M2); await M2.page.fill('#newTitle', 'Premi vuoti'); await M2.page.selectOption('#newKind', 'premi'); await M2.page.click('#newList'); await M2.page.waitForSelector('#premiStart');
+    assert.equal(await M2.page.$('#kidForm'), null);
+    assert.equal(await M2.page.$$eval('#app button', bs => bs.filter(x => /Aggiungi un bambino/.test(x.textContent)).length), 0);
+    await M2.page.click('#premiEdit'); assert.equal(await M2.page.$('#kidForm'), null); await M2.page.click('#premiEdit');
+    const goo = await M2.page.evaluate(() => { document.querySelector('#premiStart').click(); return { anim: document.querySelector('#sheet').dataset.anim, goo: !!document.querySelector('#sheet .goo') }; });
+    assert.deepEqual(goo, { anim: 'opening', goo: true });
+    await sheetOpen(M2.page);
+    assert.equal(await M2.page.getAttribute('.ty.on', 'data-type'), 'persona');
+    await M2.page.fill('#addName', 'Bimba'); await M2.page.selectOption('#addRole', 'bambino'); await M2.page.click('#addSave'); await sheetClosed(M2.page);
+    await M2.page.waitForSelector('.jar[data-kid="Bimba"]');                 // il bambino è subito disponibile in Premi
+    await M2.page.click('#addTop'); await sheetOpen(M2.page);
+    assert.equal(await M2.page.getAttribute('.ty.on', 'data-type'), 'missione'); assert.equal(await M2.page.getAttribute('.pp.on', 'data-who'), 'Bimba');
+    await M2.page.click('#addClose'); await sheetClosed(M2.page);
+    // 3-4 export con Meteo acceso -> file con una stanza manomessa e una voce non valida -> import su dispositivo pulito
+    await openSettings(p); await p.click('#meteoToggle');
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#exportBtn')]);
+    const file = join(persist, 'export-qa1.json'); await dl.saveAs(file);
+    await p.click('#meteoToggle');
+    assert.equal(await p.getAttribute('#meteoToggle', 'aria-checked'), 'false');
+    const data = JSON.parse(await fs.readFile(file, 'utf8'));
+    assert.equal(data.meta.meteo, true);
+    const total = data.lists.length;
+    const bad = JSON.parse(JSON.stringify(data)); bad.lists[0].secret = 'A'.repeat(43); bad.lists.push({ id: 'zz' });
+    const badFile = join(persist, 'export-qa1-bad.json'); await fs.writeFile(badFile, JSON.stringify(bad));
+    const goodFile = file;
+    const N = await newDevice('N2'); await open(N); await openSettings(N.page);
+    assert.equal(await N.page.getAttribute('#meteoToggle', 'aria-checked'), 'false');
+    assert.equal(await N.page.isDisabled('#demoBtn'), false);
+    await N.page.setInputFiles('#importFile', badFile); await N.page.waitForSelector('#dataMsg');
+    assert.equal(await N.page.textContent('#dataMsg'), 'Importate ' + (total - 1) + ' stanze, 2 scartate.');
+    assert.equal(await N.page.isDisabled('#demoBtn'), true); assert.equal(await N.page.textContent('#demoBtn'), 'Dati demo già caricati');
+    assert.equal(await N.page.getAttribute('#meteoToggle', 'aria-checked'), 'true');
+    await reload(N); await openSettings(N.page);
+    assert.equal(await N.page.getAttribute('#meteoToggle', 'aria-checked'), 'true');
+    assert.equal(await N.page.isDisabled('#demoBtn'), true);
+    await N.page.setInputFiles('#importFile', goodFile); await waitFor(async () => /^Importate \d+ stanze\.$/.test(await N.page.textContent('#dataMsg')), 'import completo');
+    await N.ctx.close(); await M2.ctx.close();
+    // 5 Oggi: «Lia 8 · Nico 5» per intero a 390x844 (e 375), senza scroll né overflow
+    const V2 = await newDevice('V2'); await open(V2); await openSettings(V2.page); await V2.page.click('#demoBtn'); await V2.page.waitForSelector('#statItems');
+    for (const w of [390, 375]) {
+      await V2.page.setViewportSize({ width: w, height: 844 }); await V2.page.click('#nav-oggi'); await V2.page.waitForTimeout(500);
+      const r = await V2.page.evaluate(() => {
+        const row = [...document.querySelectorAll('#lists .li')].find(x => x.textContent.includes('Premi')), c = row.querySelector('.c'), card = document.querySelector('#cardListe').getBoundingClientRect(), a = document.querySelector('#app');
+        const b = c.getBoundingClientRect();
+        return { text: c.textContent.trim(), clipped: c.scrollWidth > c.clientWidth + 1, inside: b.left >= card.left && b.right <= card.right, ell: getComputedStyle(c).textOverflow, rowH: row.getBoundingClientRect().height, vscroll: a.scrollHeight > a.clientHeight + 1, hscroll: document.documentElement.scrollWidth > innerWidth };
+      });
+      assert.ok(r.text.endsWith('Lia 8 · Nico 5'), r.text); assert.equal(r.clipped, false, w + ' ' + JSON.stringify(r)); assert.equal(r.inside, true, w + ' ' + JSON.stringify(r));
+      assert.equal(r.vscroll, false, w + ' ' + JSON.stringify(r)); assert.equal(r.hscroll, false);
+      if (w === 390) assert.ok(r.rowH < 34, 'riga su una sola linea ' + r.rowH);
+    }
+    await V2.ctx.close();
+    // 6 build riproducibile: stesso id di sw.js costruendo da un'altra cartella
+    const { cpSync, mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const copy = mkdtempSync(join(tmpdir(), 'lista-build-'));
+    for (const d of ['public', 'src', 'scripts']) cpSync(join(root, d), join(copy, d), { recursive: true });
+    await new Promise((res, rej) => spawn('node', ['scripts/build.mjs'], { cwd: copy, stdio: 'ignore' }).on('exit', c => (c === 0 ? res() : rej(new Error('build copia')))));
+    const idOf = f => /liste-([0-9a-f]{12})/.exec(readFileSync(f, 'utf8'))[1];
+    assert.equal(idOf(join(copy, 'dist', 'sw.js')), idOf(join(root, 'dist', 'sw.js')));
+    rmSync(copy, { recursive: true, force: true });
+  });
+
   await step('v5: Premi (spunta => stelline), evento, spesa, promemoria, timer, persona dal ＋ e persistono dopo reload', async () => {
     const p = G.page;
     const save = async () => { await p.click('#addSave'); await sheetClosed(p); };

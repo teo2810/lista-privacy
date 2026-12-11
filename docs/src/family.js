@@ -342,5 +342,13 @@ export function parseExport(data) {
   const lists = data.lists.filter(l => l && /^[0-9a-f]{32}$/.test(String(l.id)) && typeof l.secret === 'string' && /^[A-Za-z0-9_-]{43}$/.test(l.secret)
     && (l.kind === 'key' || l.kind === 'passphrase') && l.state && typeof l.state === 'object');
   if (!lists.length) return { error: 'Il file non contiene liste da importare.' };
-  return { lists, meta: data.meta || {} };
+  return { lists, skipped: data.lists.length - lists.length, meta: data.meta || {} };
+}
+/** Messaggio dopo l'import (singolare/plurale): «Importate 6 stanze, 1 scartata». */
+export function importMessage(n, skipped = 0) {
+  const parts = [];
+  if (n) parts.push((n === 1 ? 'Importata 1 stanza' : 'Importate ' + n + ' stanze'));
+  if (skipped) parts.push(skipped + (skipped === 1 ? ' scartata' : ' scartate'));
+  if (!n) return 'Nessuna stanza valida nel file' + (skipped ? ' (' + parts[0] + ')' : '') + '.';
+  return parts.join(', ') + '.';
 }

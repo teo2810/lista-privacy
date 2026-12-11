@@ -17,7 +17,7 @@ import {
   SCREEN_COLORS, KINDS, FAMILY_KIND, PALETTE, EXPENSE_CATS, catColor, personColor, initial,
   ymd, hhmm, parseYmd, addDays, daysBetween, cap, longDate, shortDay, relDays, monthGrid, MONTHS, WEEKDAYS,
   formatEuro, parseEuro, checkAmount, whoShown, ADD_TYPES, defaultAddType, buildAdd, timerBanner, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
-  NAV_SCREENS, routineProgress, buildExport, parseExport,
+  NAV_SCREENS, routineProgress, buildExport, parseExport, importMessage,
 } from './family.js';
 
 const $ = sel => document.querySelector(sel);
@@ -116,7 +116,7 @@ const now = () => new Date();
 
 // v5: lo stato dei dati vive solo in Impostazioni (riga «Solo locale»); html[data-sync] lo espone anche ai test.
 const STATUS = {
-  local: ['Attivo', 'Solo locale', 'Dati cifrati su questo dispositivo'],
+  local: ['Attivo', 'Solo locale', 'Dati solo su questo dispositivo'],
   syncing: ['Sync…', 'Sincronizzazione cifrata', 'Sul relay passano solo dati cifrati'],
   ok: ['Sincronizzato', 'Sincronizzazione cifrata', 'Sul relay passano solo dati cifrati'],
   offline: ['Offline', 'Sincronizzazione cifrata', 'Offline: le modifiche partono appena torni in linea'],
@@ -509,7 +509,8 @@ function renderPremi(l) {
     head.append(h('div', { class: 'goal' },
       h('div', { class: 'g1' }, kid.name + ' · verso «' + pv.goal + '»', h('span', { class: 'num', id: 'goalCount' }, Math.min(kid.stars, pv.target) + ' / ' + pv.target)),
       h('div', { class: 'gbar', 'aria-hidden': 'true' }, Array.from({ length: segs }, (_, i) => h('i', { class: i < Math.round((kid.stars / pv.target) * segs) ? 'on' : '' })))));
-  } else head.append(h('p', { class: 'kempty' }, 'Aggiungi un bambino per iniziare a raccogliere stelline.'));
+  } else head.append(h('p', { class: 'kempty' }, 'Ancora nessun bambino: compare qui con la prima missione.'),
+    h('button', { id: 'premiStart', class: 'soft', type: 'button', onclick: e => openAdd(family().members.length ? 'missione' : 'persona', e.currentTarget, { premi: l.id }) }, family().members.length ? 'Aggiungi la prima missione' : 'Aggiungi una persona'));
   wrap.append(head);
 
   wrap.append(h('div', { class: 'ksec' }, h('h2', {}, 'Missioni di oggi'),
@@ -529,11 +530,7 @@ function renderPremi(l) {
   });
   if (!missions.length) ul.append(h('li', { class: 'hint' }, kid ? 'Nessuna missione per ' + kid.name + '.' : 'Nessuna missione.'));
   wrap.append(ul);
-  if (premiEdit || !pv.kids.length) {
-    wrap.append(h('form', { id: 'kidForm', class: 'card formcard', onsubmit: e => {
-      e.preventDefault(); const n = $('#kidInput').value.trim(); if (!n) return;
-      premiKid = n; mutate(x => opSet(x.state, clock, 'kid_' + nextId(), { text: n, stars: 0 }));
-    } }, h('h2', {}, 'Aggiungi un bambino'), field('Nome', h('input', { id: 'kidInput', type: 'text', maxlength: '40', autocomplete: 'off' })), h('button', { type: 'submit' }, 'Aggiungi')));
+  if (premiEdit) {
     wrap.append(h('form', { id: 'goalForm', class: 'card formcard', onsubmit: e => {
       e.preventDefault(); const g = $('#goalInput').value.trim() || 'Premio'; const tg = Number($('#targetInput').value) || 10;
       mutate(x => opMeta(x.state, clock, { goal: g, target: tg }));
@@ -678,6 +675,9 @@ const setRow = ({ id, emoji, bg, title, sub, right, onclick, tag }) => h(onclick
   onclick ? icon('next', { size: 20, width: 2.4, color: '#8A8296', cls: 'chev' }) : null);
 const setGroup = (label, ...rows) => h('section', { class: 'sg' }, h('h2', { class: 'sl' }, label), h('div', { class: 'grp sgrp' }, rows));
 
+// i dati demo si caricano una sola volta e mai sopra dati già presenti (anche importati): niente doppioni di liste e persone
+const demoDone = () => demoLoaded || userLists().length > 0 || family().members.length > 0;
+
 function renderImpostazioni() {
   const wrap = h('div', { class: 'screen s-set' + (setView ? ' sub' : '') });
   if (setView === 'share') return renderShare(wrap);
@@ -698,7 +698,7 @@ function renderImpostazioni() {
         h('button', { id: 'exportBtn', type: 'button', onclick: exportData }, h('span', { 'aria-hidden': 'true' }, '⬆️'), 'Esporta'),
         h('button', { id: 'importBtn', type: 'button', onclick: () => $('#importFile').click() }, h('span', { 'aria-hidden': 'true' }, '⬇️'), 'Importa')),
       notice && setView === '' ? h('p', { id: 'dataMsg', class: 'hint dmsg', role: 'status' }, notice) : null,
-      h('button', { id: 'demoBtn', class: 'linkbtn demo', type: 'button', disabled: demoLoaded, onclick: () => loadDemo() }, demoLoaded ? 'Dati demo già caricati' : 'Carica dati demo (famiglia inventata)'))),
+      h('button', { id: 'demoBtn', class: 'linkbtn demo', type: 'button', disabled: demoDone(), onclick: () => loadDemo() }, demoDone() ? 'Dati demo già caricati' : 'Carica dati demo (famiglia inventata)'))),
     setGroup('OPZIONALE',
       setRow({ id: 'rowMeteo', emoji: '☁️', bg: '#FFF3C4', title: 'Meteo', sub: meteo ? 'Acceso · per ora nessuna richiesta di rete' : 'Spento · usa internet se acceso',
         right: h('button', { id: 'meteoToggle', class: 'sw2' + (meteo ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(meteo), 'aria-label': 'Meteo', onclick: () => { meteo = !meteo; render(); track(store.setMeta('meteo', meteo)); $('#meteoToggle')?.focus(); } }) })),
@@ -784,17 +784,18 @@ async function importText(text) {
   let parsed;
   try { parsed = parseExport(JSON.parse(text)); } catch { parsed = { error: 'File non valido: JSON illeggibile.' }; }
   if (parsed.error) { notice = parsed.error; render(); return 0; }
-  let n = 0;
+  let n = 0, skipped = parsed.skipped || 0;
   for (const l of parsed.lists) {
     const { roomId } = await deriveKeys(b64uDecode(l.secret));
-    if (roomId !== l.id) continue;                       // segreto e id devono corrispondere
+    if (roomId !== l.id) { skipped++; continue; }         // segreto e id devono corrispondere
     if (lists.has(l.id)) commit(l.id, x => ({ ...x, state: mergeStates(x.state, l.state) }));
     else await persist({ ...newListRecord({ id: l.id, secret: l.secret, kind: l.kind, salt: l.salt, title: l.title }), listKind: l.listKind || '', state: mergeStates({}, l.state), created: l.created || Date.now() });
     for (const r of Object.values(lists.get(l.id).state)) for (const c of Object.values(r.f || {})) clock.observe(c.t);
     n++;
   }
   if (!familyRoom() && parsed.meta.familyId && lists.has(parsed.meta.familyId)) { familyId = parsed.meta.familyId; await store.setMeta('familyId', familyId); }
-  notice = n ? 'Importate ' + n + (n === 1 ? ' stanza.' : ' stanze.') : 'Nessuna stanza valida nel file.';
+  if (typeof parsed.meta.meteo === 'boolean') { meteo = parsed.meta.meteo; await store.setMeta('meteo', meteo); }
+  notice = importMessage(n, skipped);
   render(); scheduleSync(200);
   return n;
 }
@@ -987,6 +988,10 @@ async function saveAdd() {
   if (type === 'missione' && v.who) premiKid = v.who;
   for (const [id, ops] of byList) applyOps(id, ops);
   if (famOps.length) { const fid = await ensureFamily(); applyOps(fid, famOps); }
+  if (type === 'persona' && v.role === 'bambino') {      // un bambino nuovo è subito disponibile in ogni lista Premi
+    const nm = res.writes[0].fields.text;
+    for (const pl of userLists().filter(x => listKind(x) === 'premi')) if (!premiView(pl.state).kids.some(k => k.name === nm)) applyOps(pl.id, [setRec('kid_' + nextId(), { text: nm, stars: 0 })]);
+  }
   closeAdd();
   render(); scheduleSync();
 }
