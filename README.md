@@ -18,7 +18,7 @@ Stato: **base funzionante in locale, NON ancora deployata** (vedi checklist).
 - **Offline**: service worker con precache della shell (id di build = hash dei file) e stale-while-revalidate sul solo same-origin; il relay non passa mai dalla cache.
 - **UI**: DOM costruito con `textContent` (nessun `innerHTML` con dati utente) + CSP restrittiva in `public/_headers`.
 
-## v5 · struttura fissa (bozza locale, branch `v5-struttura`)
+## v5 · struttura fissa
 
 Riferimento: mockup v5 (`mockup-v5.png` + note). Solo dati demo inventati.
 
@@ -29,12 +29,12 @@ Riferimento: mockup v5 (`mockup-v5.png` + note). Solo dati demo inventati.
 - **Impostazioni = zona tecnica** (da ⚙, che si evidenzia in lilla): Privacy e condivisione (stato «Solo locale · Attivo» o stato della sync; «Link e chiave di condivisione» con link/chiave di ogni lista e della famiglia, copia, rimozione dal dispositivo e «Unisciti con link o chiave»), Famiglia e dispositivi (Persone con rimozione; Dispositivi con id locale e server di sync), Dati (**Esporta**/**Importa** JSON, dati demo), Opzionale (**Meteo**, spento di default, salvato in locale; in questa versione anche acceso non fa richieste di rete), «Rimuovi i dati da questo telefono» (con conferma). Nessun badge o card tecnica nelle schermate quotidiane.
 - **Adattivo**: <375 px (360×640, 320) tessere riassuntive in Oggi (numero + etichetta: «15 voci nelle liste», «2 eventi oggi», «€ 418 spesi a dicembre», «4 cose da fare»), hero compatta, nav 56 px; 390×844 dettagli completi senza scroll in tutte e 6 le schermate; ≥700 px (1024×768) barra laterale, hero a colonna da 260 px + card 2×2 fluide, Liste 3×2, Calendario/Spese a due colonne, Routine 2 colonne, Impostazioni in due colonne. Zero overflow orizzontale (verificato da e2e).
 - **Demo**: 6 liste (Spesa, Compiti, Premi, To-do, Regali Lia, Gita al mare), 5 routine con righe tinte del colore della persona, spunta/▶ da 48 px e barra «Oggi · 1 di 5 fatte».
-- **Esporta/Importa**: il file JSON contiene le stanze con le loro chiavi (resta sul dispositivo: nessun upload). All'import ogni stanza è accettata solo se il room id corrisponde al segreto; le stanze già presenti si uniscono con il merge LWW.
+- **Esporta/Importa**: il file è un JSON locale **in chiaro (non cifrato)**: contiene le stanze con le loro chiavi, quindi va conservato con cura (resta sul dispositivo: nessun upload). All'import ogni stanza è accettata solo se il room id corrisponde al segreto; le stanze già presenti si uniscono con il merge LWW.
 - Invariati: pastello, Nunito, colori persona, durate v4 (liquido 750, finestra 700/550, schermata 450, barra 550, spunta 400), percorsi relativi sotto `/lista-privacy/`, SW/offline, E2EE, modalità solo locale.
 
 Screenshot: `npm run build && node scripts/screens.mjs <cartella>` (390×844, 360×640, 1024×768 sotto `/lista-privacy/`, con controllo 404, errori console e richieste esterne).
 
-## Interfaccia v3 · organizzatore di famiglia (storico: in v5 «Altro» e badge di stato sono confluiti in Impostazioni)
+## Interfaccia v3 · organizzatore di famiglia (storico: in v5 la scheda tecnica e i badge di stato sono confluiti in Impostazioni)
 
 Stile pastello adatto ai bambini (crema #FFF9F3, card bianche, angoli morbidi, testi grandi, tap target da 48 px), font Nunito incluso (OFL, `public/fonts/`).
 
@@ -42,12 +42,12 @@ Stile pastello adatto ai bambini (crema #FFF9F3, card bianche, angoli morbidi, t
 - **Liste**: schede Spesa, Compiti, Premi, To-do e un **«+» fisso** (48 px, fuori dalla fascia scorrevole, sempre visibile) per **Nuova lista** (tipo e passphrase facoltativa, oppure unisciti con link/chiave). Ogni lista è una stanza cifrata con la sua chiave; card «Condividi cifrata» con «Copia link».
 - **Premi**: stelline per bambino, barra verso il premio (es. «Serata film»), missioni con spunta tonda da 48 px.
 - **Calendario**: mese con puntini colorati per persona, filtro per persona, agenda del giorno e prossimi eventi.
-- **Spese**: totale del mese, ripartizione per categoria, nuova spesa (importo > 0 e al massimo € 1.000.000,00: 0, negativi e importi oltre il limite sono rifiutati con un messaggio, niente tagli silenziosi). **Routine**: timer (locale) e promemoria giornalieri. **Altro**: membri, condivisione della famiglia, relay, dati demo.
-- **Barra in basso** Oggi · Liste · Calendario · Spese · Altro con **indicatore liquido** (`src/liquid.js`): pillola SVG dietro voci di uguale larghezza; il bordo anteriore parte subito, la coda resta indietro (goccia con strozzatura e gradiente dal vecchio al nuovo colore), poi recupera con un leggero rimbalzo, ~420 ms. Colore = dominante della schermata (Oggi #FFD3C2, Spesa #C9EFE0, Premi #FFE7A8, Calendario #E4DDF8, Compiti #FFE2C4, To-do #CFE0FA, Spese #DDEFC9, Routine #F8DCE6, Altro #ECE6DD). Con `prefers-reduced-motion` salta senza allungarsi.
+- **Spese**: totale del mese, ripartizione per categoria, nuova spesa (importo > 0 e al massimo € 1.000.000,00: 0, negativi e importi oltre il limite sono rifiutati con un messaggio, niente tagli silenziosi). **Routine**: timer (locale) e promemoria giornalieri. (nella v3 c'era anche una scheda separata per membri, condivisione della famiglia, relay e dati demo: in v5 sono in Impostazioni).
+- **Barra in basso** della v3 (Oggi · Liste · Calendario · Spese · una scheda tecnica, sostituita in v5 dalle 5 voci dirette) con **indicatore liquido** (`src/liquid.js`): pillola SVG dietro voci di uguale larghezza; il bordo anteriore parte subito, la coda resta indietro (goccia con strozzatura e gradiente dal vecchio al nuovo colore), poi recupera con un leggero rimbalzo, ~420 ms. Colore = dominante della schermata (Oggi #FFD3C2, Spesa #C9EFE0, Premi #FFE7A8, Calendario #E4DDF8, Compiti #FFE2C4, To-do #CFE0FA, Spese #DDEFC9, Routine #F8DCE6). Con `prefers-reduced-motion` salta senza allungarsi.
 
 **Badge di stato** (in alto, identico in tutte le schermate): descrive dove stanno i dati adesso. «Solo locale» senza relay; con il relay «Sincronizzato» / «Sync…» / «Offline» / «Errore sync». Sotto i 360 px resta solo il lucchetto (testo per screen reader). La sfumatura crema sotto la barra in basso non blocca i tap. Persona e note di un evento compaiono una sola volta.
 
-**Dati famiglia**: membri, eventi, spese e routine vivono in una stanza cifrata «famiglia» (stesso formato di record LWW, stesso sync a delta cifrati, condivisibile da Altro con `#key=`). Id dei record con prefisso (`m_`, `e_`, `x_`, `r_`, `kid_`): non sono voci di lista. Le liste esistenti restano intatte (tipo assente = lista generica). I dati demo (`Altro → Carica dati demo`) sono inventati e si aggiungono senza toccare i dati esistenti.
+**Dati famiglia**: membri, eventi, spese e routine vivono in una stanza cifrata «famiglia» (stesso formato di record LWW, stesso sync a delta cifrati, condivisibile con `#key=` da Impostazioni). Id dei record con prefisso (`m_`, `e_`, `x_`, `r_`, `kid_`): non sono voci di lista. Le liste esistenti restano intatte (tipo assente = lista generica). I dati demo (`Impostazioni → Carica dati demo`) sono inventati e si aggiungono senza toccare i dati esistenti.
 
 Screenshot/verifica sotto sottopercorso: `npm run build && node scripts/screens.mjs [cartella]` (serve `dist/` sotto `/lista-privacy/`, controlla 404, errori console, SW e manifest).
 
@@ -130,7 +130,7 @@ Serve un account Cloudflare gratuito e `npx wrangler login` (oppure `CLOUDFLARE_
 
 ### 7. Prossimi passi (opzionali)
 - [ ] Notifiche Web Push
-- [ ] Export/import file cifrato
+- [x] Export/import: file JSON locale in chiaro (non cifrato); un eventuale export cifrato resta opzionale
 - [x] UI liste (aggiungi/spunta/elimina)
 - [ ] Ruoli read-only (chiave separata)
 
