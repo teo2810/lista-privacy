@@ -48,11 +48,11 @@ function seed(today) {
   return { lists, f };
 }
 
-test('demo: numeri della Home come nel mockup (7 voci, 2 eventi oggi, Lia 8 · Nico 5, € 418,20)', () => {
+test('demo: numeri della Home (v5: 15 voci aperte in 5 liste, 2 eventi oggi, Lia 8 · Nico 5, € 418,20)', () => {
   const today = new Date(2026, 11, 10, 9, 41);
   const { lists, f } = seed(today);
   const open = lists.filter(l => l.kind !== 'premi').reduce((s, l) => s + visibleItems(l.state).filter(i => !i.done).length, 0);
-  assert.equal(open, 7);
+  assert.equal(open, 15);   // v5: + Regali Lia (3) e Gita al mare (5)
   const fam = familyView([f]);
   assert.deepEqual(fam.members.map(m => m.name), ['Mamma', 'Papà', 'Lia', 'Nico']);
   assert.equal(fam.events.filter(e => e.date === '2026-12-10').length, 2);
@@ -79,11 +79,12 @@ test('date e importi', () => {
   assert.equal(personColor('', []).dot, '#1E9A6E');
 });
 
-test('colori dominanti delle schermate (mockup v3)', () => {
+test('colori dominanti delle schermate (v5: uno per scheda)', () => {
   assert.equal(SCREEN_COLORS.oggi, '#FFD3C2');
-  assert.equal(SCREEN_COLORS.spesa, '#C9EFE0');
-  assert.equal(SCREEN_COLORS.premi, '#FFE7A8');
+  assert.equal(SCREEN_COLORS.liste, '#C9EFE0');
+  assert.equal(SCREEN_COLORS.routine, '#F8D4E4');
   assert.equal(SCREEN_COLORS.calendario, '#E4DDF8');
+  assert.equal(SCREEN_COLORS.spese, '#E3EFC4');
 });
 
 test('indicatore liquido: la testa parte prima, la coda resta indietro, poi si contrae sulla nuova voce', () => {

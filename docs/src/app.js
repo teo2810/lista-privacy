@@ -1,4 +1,5 @@
-// Liste Privacy · organizzatore di famiglia. UI + orchestrazione.
+// Liste Privacy v5 · organizzatore di famiglia. UI + orchestrazione.
+// Struttura fissa: intestazione (scudo · titolo · ＋ · ⚙) + contenuto adattivo + navigazione a 5 voci (in basso o laterale).
 // Nessun innerHTML con dati utente (solo textContent) -> niente XSS da liste condivise.
 // Ogni lista (Spesa, Compiti, Premi, To-do, ...) e lo "spazio famiglia" (membri, calendario, spese, routine)
 // sono stanze cifrate end-to-end: stessi record LWW, stesso sync a delta cifrati, stessa condivisione con #key=.
@@ -7,7 +8,7 @@ import {
   generateSecret, secretFromPassphrase, deriveKeys, randomBytes, b64uEncode, b64uDecode,
   encodeKeyToken, encodePassphraseToken, parseKeyToken, extractKeyToken, buildShareLink,
 } from './crypto.js';
-import { Clock, opSet, opDone, opDelete, opMeta, newItemId, visibleItems, getTitle, getField } from './merge.js';
+import { mergeStates, Clock, opSet, opDone, opDelete, opMeta, newItemId, visibleItems, getTitle, getField } from './merge.js';
 import { openStore, newListRecord } from './store.js';
 import { syncOnce, recordVersion } from './sync.js';
 import { h, icon, starIcon } from './dom.js';
@@ -16,6 +17,7 @@ import {
   SCREEN_COLORS, KINDS, FAMILY_KIND, PALETTE, EXPENSE_CATS, catColor, personColor, initial,
   ymd, hhmm, parseYmd, addDays, daysBetween, cap, longDate, shortDay, relDays, monthGrid, MONTHS, WEEKDAYS,
   formatEuro, parseEuro, checkAmount, whoShown, ADD_TYPES, defaultAddType, buildAdd, timerBanner, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
+  NAV_SCREENS, routineProgress, buildExport, parseExport,
 } from './family.js';
 
 const $ = sel => document.querySelector(sel);
@@ -30,7 +32,13 @@ let familyId = null;          // stanza famiglia in cui scrivere
 let demoLoaded = false;
 
 // stato UI (solo in memoria)
-let screen = 'oggi';          // oggi | liste | calendario | spese | routine | altro
+let screen = 'oggi';          // oggi | liste | calendario | routine | spese | impostazioni
+let prevScreen = 'oggi';      // dove torna ⚙ quando si chiude Impostazioni
+let setView = '';             // Impostazioni: '' | 'share' | 'persone' | 'dispositivi'
+let shareRoom = null;         // stanza con link e chiave visibili (Impostazioni › Link e chiave)
+let routineEdit = false;
+let meteo = false;            // v5: meteo facoltativo, spento di default (nessuna chiamata di rete)
+let deviceId = '';
 let currentId = null;         // lista aperta in "Liste" (null = griglia)
 let shareOpen = false;
 let notice = '';
@@ -106,23 +114,23 @@ const now = () => new Date();
 
 // ---- Sync --------------------------------------------------------------------
 
-// Badge unico in tutte le schermate: dice dove stanno i dati ADESSO, quindi stesso stato => stesso testo ovunque.
-// Senza relay (o prima di ogni sync) = «Solo locale»; con il relay = Sincronizzato / Offline / Errore. I dati condivisi sono sempre cifrati.
+// v5: lo stato dei dati vive solo in Impostazioni (riga «Solo locale»); html[data-sync] lo espone anche ai test.
 const STATUS = {
-  local: ['Solo locale', '', 'Dati solo su questo dispositivo. Condividendo, viaggiano cifrati.'],
-  syncing: ['Sync…', '', 'Sincronizzazione cifrata in corso.'],
-  ok: ['Sincronizzato', 'ok', 'Sincronizzato: sul relay passano solo dati cifrati.'],
-  offline: ['Offline', '', 'Offline: le modifiche restano qui e partono appena torni in linea.'],
-  error: ['Errore sync', 'err', 'Errore di sincronizzazione: riprovo a breve.'],
+  local: ['Attivo', 'Solo locale', 'Dati cifrati su questo dispositivo'],
+  syncing: ['Sync…', 'Sincronizzazione cifrata', 'Sul relay passano solo dati cifrati'],
+  ok: ['Sincronizzato', 'Sincronizzazione cifrata', 'Sul relay passano solo dati cifrati'],
+  offline: ['Offline', 'Sincronizzazione cifrata', 'Offline: le modifiche partono appena torni in linea'],
+  error: ['Errore', 'Sincronizzazione cifrata', 'Errore di sincronizzazione: riprovo a breve'],
 };
-function statusPill() {
-  const [txt, cls, tip] = STATUS[syncState];
-  return h('span', { id: 'status', class: 'pill ' + cls, role: 'status', 'data-state': syncState, title: tip }, icon('lock', { size: 12, width: 2.6 }), h('span', { class: 'pt' }, txt));
+function statusChip() {
+  const [txt] = STATUS[syncState];
+  return h('span', { id: 'status', class: 'stchip st-' + syncState, role: 'status', 'data-state': syncState }, txt);
 }
 function setStatus(s) {
   syncState = s;
+  document.documentElement.dataset.sync = s;
   const el = $('#status');
-  if (el) el.replaceWith(statusPill());
+  if (el) el.replaceWith(statusChip());
 }
 
 function scheduleSync(delay = 400) {
@@ -227,11 +235,11 @@ function showJoin() {
 }
 
 function go(s, id) {
-  if (s !== screen) { formOpen = ''; formError = ''; }
+  if (s !== screen) { formOpen = ''; formError = ''; if (s === 'impostazioni') { prevScreen = screen; setView = ''; shareRoom = null; } }
   screen = s;
   if (id !== undefined) { currentId = id; shareOpen = false; premiEdit = false; }
   render();
-  if (s !== 'oggi' || id !== undefined) scrollTo(0, 0);
+  if (s !== 'oggi' || id !== undefined) app.scrollTop = 0;
 }
 function openList(id) { go('liste', id); }
 
@@ -260,48 +268,13 @@ async function loadDemo() {
 
 const avatar = (name, members, cls = 'a22') => { const c = personColor(name, members); return h('div', { class: cls + ' ring', style: { background: c.bg, color: c.fg, '--pc': c.ring }, title: name }, initial(name)); };
 const whoPill = (name, members) => h('span', { class: 'who' }, avatar(name, members, 'wa'), h('span', { class: 'wn' }, name));
-const plusBtn = (id, label, type, preset) => h('button', { id, class: 'addtop', 'aria-label': label, title: label, onclick: e => openAdd(typeof type === 'function' ? type() : type, e.currentTarget, typeof preset === 'function' ? preset() : preset) }, icon('plus', { size: 24, width: 3, color: '#6B3320' }));
 const dot = color => h('span', { class: 'dot', style: { background: color } });
-function topBar({ back, title, bold, sub, pill, extra }) {
-  return h('div', { class: 'top' + (back ? ' has-back' : '') + (extra ? ' has-extra' : '') },
-    back ? h('button', { id: back.id, class: 'back', 'aria-label': 'Indietro', onclick: back.fn }, icon('back', { size: 18, width: 2.6 })) : null,
-    h('h1', { class: 'h1' }, title, bold ? h('b', {}, bold) : null), extra || null, pill || null, sub ? h('div', { class: 'sub' }, sub) : null);
-}
 function whoOptions(members, sel = '', none = 'Nessuno') {
   return [h('option', { value: '' }, none), ...members.map(m => { const o = h('option', { value: m.name }, m.name); if (m.name === sel) o.selected = true; return o; })];
 }
 const field = (label, input) => h('label', { class: 'fl' }, h('span', { class: 'fll' }, label), input);
-function shareCard(l, p = '', title = 'Condividi cifrata') {
-  const token = l.kind === 'passphrase' ? encodePassphraseToken(b64uDecode(l.salt)) : encodeKeyToken(b64uDecode(l.secret));
-  const link = buildShareLink(location.origin + location.pathname, token);
-  const wrap = h('div', { class: 'sharewrap' });
-  const copy = h('button', { id: p + 'copyBtn', class: 'sb2', onclick: async () => {
-    shareOpen = true;
-    try { await navigator.clipboard.writeText(link); render(); const b = $('#' + p + 'copyBtn'); if (b) b.textContent = 'Copiato!'; } catch { render(); }
-  } }, 'Copia link');
-  wrap.append(h('div', { class: 'share' },
-    h('div', { class: 'si' }, icon('share', { size: 20, color: '#23355C' })),
-    h('div', { class: 'stx' }, h('div', { class: 'st1' }, title), h('div', { class: 'st2' }, l.kind === 'passphrase'
-      ? 'Link col solo salt: la passphrase si comunica a parte.' : 'Link cifrato: la chiave dopo # non va al server.')),
-    copy));
-  wrap.append(h('div', { class: 'sharerow' },
-    h('button', { id: p + 'shareBtn', class: 'linkbtn', 'aria-expanded': String(shareOpen), onclick: () => { shareOpen = !shareOpen; render(); } }, shareOpen ? 'Nascondi link e chiave' : 'Mostra link e chiave'),
-    h('button', { id: p + 'deleteListBtn', class: 'linkbtn danger', onclick: async () => {
-      if (!confirm('Eliminare dal dispositivo? Le altre copie e il relay restano.')) return;
-      await store.deleteList(l.id); lists.delete(l.id); keyCache.delete(l.id);
-      if (currentId === l.id) currentId = null;
-      render();
-    } }, 'Rimuovi da questo dispositivo')));
-  if (shareOpen) {
-    wrap.append(h('div', { id: p + 'sharePanel', class: 'card sharepanel' },
-      h('p', {}, l.kind === 'passphrase'
-        ? 'Passphrase: invia il link e comunica la passphrase a parte. Il link contiene solo il salt.'
-        : 'Chi ha questo link legge e modifica. La chiave sta dopo il # e non viene mai inviata al server.'),
-      h('div', { id: p + 'shareLink', class: 'linkbox' }, link),
-      h('p', { class: 'hint' }, 'Oppure condividi solo la chiave:'), h('div', { id: p + 'shareKey', class: 'linkbox' }, token)));
-  }
-  return wrap;
-}
+// v5: niente freccia nell'intestazione; il ritorno sta nel contenuto (le coordinate dell'intestazione non cambiano mai)
+const crumb = (id, label, fn) => h('button', { id, class: 'crumb', type: 'button', onclick: fn }, icon('back', { size: 16, width: 2.8 }), label);
 
 // ---- Oggi ---------------------------------------------------------------------
 
@@ -309,93 +282,95 @@ function listSummary(l) {
   const k = listKind(l);
   if (k === 'premi') { const pv = premiView(l.state); return pv.kids.length ? pv.kids.map(x => x.name + ' ' + x.stars).join(' · ') : 'Nessun bambino'; }
   const open = visibleItems(l.state).filter(i => !i.done).length;
-  return k === 'spesa' || k === 'lista' ? open + (open === 1 ? ' voce' : ' voci') : open + ' da fare';
+  return k === 'spesa' || k === 'lista' ? open + (open === 1 ? ' voce' : ' voci') : open + ' ' + (KINDS[k] || KINDS.lista).open;
 }
+const shortEuro = cents => formatEuro(cents).replace(/,\d\d$/, '');
 
 function renderOggi() {
   const t = now(), today = ymd(t);
   const fam = family();
   const ul = userLists();
-  const openItems = ul.filter(l => !['premi'].includes(listKind(l))).reduce((s, l) => s + visibleItems(l.state).filter(i => !i.done).length, 0);
+  const openItems = ul.filter(l => listKind(l) !== 'premi').reduce((s, l) => s + visibleItems(l.state).filter(i => !i.done).length, 0);
   const evToday = fam.events.filter(e => e.date === today);
   const reminders = fam.routines.filter(r => r.kind === 'promemoria' && !routineDone(r, t)).length;
+  const todo = fam.routines.filter(r => !routineDone(r, t)).length;
   const nx = nextEvent(fam.events, t);
   const badges = new Map();
   for (const l of ul) if (listKind(l) === 'premi') for (const k of premiView(l.state).kids) badges.set(k.name, (badges.get(k.name) || 0) + k.open);
 
   const wrap = h('div', { class: 'screen s-oggi' });
-  wrap.append(h('div', { class: 'hd' },
-    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('shield', { size: 22, color: '#23355C' })),
-      h('div', {}, h('h1', { class: 'h1' }, 'Liste ', h('b', {}, 'Privacy')), h('div', { class: 'sub' }, 'Organizzatore di famiglia'))),
-    statusPill()));
-
   const hero = h('section', { class: 'hero' },
-    h('div', { class: 'd' }, longDate(t)),
-    h('h2', { class: 't' }, 'Oggi in famiglia'),
-    h('div', { class: 'stats' },
-      h('div', { class: 'st' }, h('div', { class: 'n num', id: 'statItems' }, String(openItems)), h('div', { class: 'l' }, 'voci nelle liste')),
-      h('div', { class: 'st' }, h('div', { class: 'n num rose', id: 'statEvents' }, String(evToday.length)), h('div', { class: 'l' }, evToday.length === 1 ? 'evento oggi' : 'eventi oggi')),
-      h('div', { class: 'st' }, h('div', { class: 'n num', id: 'statReminders' }, String(reminders)), h('div', { class: 'l' }, reminders === 1 ? 'promemoria' : 'promemoria'))),
-    h('div', { class: 'next', id: 'nextEvent' }, nx
-      ? [dot(personColor(nx.who, fam.members).dot), 'Prossimo · ' + (nx.date === today ? (nx.time || 'oggi') : shortDay(nx.date)) + ' ' + nx.text + (whoShown(nx) ? ' · ' + whoShown(nx) : '')]
-      : [dot('#B8A9C9'), 'Nessun evento in arrivo']));
-  const hfam = h('div', { class: 'hfam' });
-  for (const m of fam.members.slice(0, 5)) {
-    const c = PALETTE[m.color % PALETTE.length];
-    const b = badges.get(m.name);
-    hfam.append(h('button', { class: 'hf', 'data-who': m.name, onclick: () => { calWho = m.name; go('calendario'); } },
-      h('div', { class: 'hav', style: { background: c.bg, color: c.fg, '--pc': c.ring } }, initial(m.name), b ? h('i', {}, String(b)) : null), h('span', {}, m.name)));
+    h('div', { class: 'hm' },
+      h('div', { class: 'd' }, longDate(t)),
+      h('h2', { class: 't' }, 'Oggi in famiglia'),
+      h('div', { class: 'stats' },
+        h('div', { class: 'st' }, h('span', { class: 'n num', id: 'statItems' }, String(openItems)), h('span', { class: 'l' }, 'voci nelle liste')),
+        h('div', { class: 'st hi' }, h('span', { class: 'n num', id: 'statEvents' }, String(evToday.length)), h('span', { class: 'l' }, evToday.length === 1 ? 'evento oggi' : 'eventi oggi')),
+        h('div', { class: 'st' }, h('span', { class: 'n num', id: 'statReminders' }, String(reminders)), h('span', { class: 'l' }, 'promemoria'))),
+      h('div', { class: 'next', id: 'nextEvent' }, nx
+        ? [dot(personColor(nx.who, fam.members).dot), h('span', {}, 'Prossimo · ' + (nx.date === today ? (nx.time || 'oggi') : shortDay(nx.date)) + ' ' + nx.text + (whoShown(nx) ? ' · ' + whoShown(nx) : ''))]
+        : [dot('#B8A9C9'), h('span', {}, 'Nessun evento in arrivo')])));
+  if (fam.members.length) {
+    const hfam = h('div', { class: 'hfam' });
+    for (const m of fam.members.slice(0, 6)) {
+      const c = PALETTE[m.color % PALETTE.length];
+      const b = badges.get(m.name);
+      hfam.append(h('button', { class: 'hf', type: 'button', 'data-who': m.name, 'aria-label': m.name + (b ? ', ' + b + ' missioni' : ''), onclick: () => { calWho = m.name; go('calendario'); } },
+        h('span', { class: 'hav', style: { background: c.tint, color: c.fg, '--pc': c.ring } }, initial(m.name), b ? h('i', {}, String(b)) : null), h('span', { class: 'hn' }, m.name)));
+    }
+    hero.append(hfam);
   }
-  hfam.append(h('button', { class: 'hf', id: 'addMemberHome', 'aria-label': 'Aggiungi', onclick: e => openAdd('persona', e.currentTarget.querySelector('.hav')) }, h('div', { class: 'hav add' }, icon('plus', { size: 20, width: 3, color: '#5A4F63' })), h('span', {}, 'Aggiungi')));
-  hero.append(hfam);
   wrap.append(hero);
 
   if (!ul.length && !familyRoom()) {
     wrap.append(h('section', { class: 'card start' },
       h('h2', {}, 'Benvenuti!'),
-      h('p', {}, 'Tutto resta su questo dispositivo, cifrato quando lo condividi. Crea la prima lista oppure prova l\'app con una famiglia di esempio.'),
-      h('div', { class: 'btnrow' },
-        h('button', { id: 'startNew', onclick: e => openAdd('voce', e.currentTarget, { mode: 'newlist' }) }, 'Crea una lista'),
-        h('button', { id: 'demoBtnHome', class: 'soft', onclick: () => loadDemo() }, 'Prova con dati demo'))));
+      h('p', {}, 'Tutto resta su questo dispositivo. Tocca ＋ in alto per creare la prima lista, oppure prova l\'app con una famiglia di esempio.'),
+      h('div', { class: 'btnrow' }, h('button', { id: 'demoBtnHome', class: 'soft', onclick: () => loadDemo() }, 'Prova con dati demo'))));
+    return wrap;
   }
 
-  const grid = h('div', { class: 'grid' });
-  // v4: tutta la card è un solo bersaglio grande (apre la griglia delle liste): righe compatte, niente scroll
-  const listsCard = h('button', { class: 'card cardbtn', id: 'cardListe', onclick: () => go('liste', null) },
-    h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#C9EFE0' } }, icon('list', { size: 17, color: '#1E7A58' })), 'Liste'));
-  const lul = h('span', { id: 'lists', class: 'rows' });
+  const cards = h('div', { class: 'cards', id: 'cards' });
+  const ct = (title, ic, bg, color) => h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: bg } }, icon(ic, { size: 18, color })), title);
+  const sm = (id, v, u) => h('span', { class: 'sm' }, h('span', { class: 'v num', id }, v), h('span', { class: 'u' }, u));
+
+  const lul = h('span', { id: 'lists', class: 'det rows' });
   if (!ul.length) lul.append(h('span', { class: 'small' }, 'Nessuna lista.'));
   for (const l of ul.slice(0, 4)) {
     const k = listKind(l);
-    lul.append(h('span', { class: 'li', 'data-id': l.id },
-      dot((KINDS[k] || KINDS.lista).dot), h('span', { class: 'lt' }, listLabel(l)),
-      h('span', { class: 'c' }, k === 'premi' ? [starIcon(12), listSummary(l)] : listSummary(l))));
+    lul.append(h('span', { class: 'li', 'data-id': l.id }, dot((KINDS[k] || KINDS.lista).dot), h('span', { class: 'lt' }, listLabel(l)),
+      h('span', { class: 'c' }, k === 'premi' ? [starIcon(12), ' ', listSummary(l)] : listSummary(l))));
   }
-  listsCard.append(lul);
-  grid.append(listsCard);
+  cards.append(h('button', { class: 'card cardbtn', id: 'cardListe', type: 'button', onclick: () => go('liste', null) },
+    ct('Liste', 'list', '#C9EFE0', '#2F7A55'), lul, sm('smListe', String(openItems), 'voci nelle liste')));
 
   const upcoming = fam.events.filter(e => e.date >= today && (e.date > today || (e.time || '23:59') >= hhmm(t))).slice(0, 3);
-  grid.append(h('button', { class: 'card cardbtn', id: 'cardCal', onclick: () => go('calendario') },
-    h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#E4DDF8' } }, icon('cal', { size: 17, color: '#4A3C86' })), 'Calendario'),
-    upcoming.length ? upcoming.map(e => { const c = personColor(e.who, fam.members); return h('span', { class: 'ev', style: { '--pc': c.ring, '--bg': c.tint } }, h('span', { class: 'tm num' }, e.date === today ? (e.time || 'Oggi') : shortDay(e.date)),
-      h('span', {}, h('span', { class: 'tx' }, e.text), h('span', { class: 'wh' }, e.date === today ? (whoShown(e) || (e.who ? 'oggi' : 'Famiglia')) : relDays(daysBetween(today, e.date))))); })
-      : h('span', { class: 'small' }, 'Nessun evento in arrivo')));
+  cards.append(h('button', { class: 'card cardbtn', id: 'cardCal', type: 'button', onclick: () => go('calendario') },
+    ct('Calendario', 'cal', '#E4DDF8', '#6B55B0'),
+    h('span', { class: 'det' }, upcoming.length ? upcoming.map((e, i) => { const c = personColor(e.who, fam.members); return h('span', { class: 'ev' + (i === 2 ? ' x3' : ''), style: { '--pc': c.ring, '--bg': c.tint } }, h('span', { class: 'tm num' }, e.date === today ? (e.time || 'Oggi') : shortDay(e.date)),
+      h('span', { class: 'evt' }, h('span', { class: 'tx' }, e.text), h('span', { class: 'wh' }, e.date === today ? (whoShown(e) || (e.who ? 'oggi' : 'Famiglia')) : relDays(daysBetween(today, e.date))))); })
+      : h('span', { class: 'small' }, 'Nessun evento in arrivo')),
+    sm('smCal', String(evToday.length), evToday.length === 1 ? 'evento oggi' : 'eventi oggi')));
 
   const mx = monthExpenses(fam.expenses, t);
-  grid.append(h('button', { class: 'card cardbtn', id: 'cardSpese', onclick: () => go('spese') },
-    h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#FBF0D9' } }, icon('receipt', { size: 17, color: '#B07A12' })), 'Spese'),
-    h('span', { class: 'big num' }, formatEuro(mx.total)), h('span', { class: 'small' }, cap(MONTHS[t.getMonth()]) + ' · famiglia'),
-    h('span', { class: 'bar' }, mx.cats.length ? mx.cats.map(c => h('i', { style: { flex: String(c.amount), background: c.color } })) : h('i', { style: { flex: '1', background: '#EFEEE9' } })),
-    h('span', { class: 'leg' }, mx.cats.slice(0, 2).map(c => h('span', {}, h('i', { style: { background: c.color } }), c.id + ' ' + c.pct + '%')))));
+  cards.append(h('button', { class: 'card cardbtn', id: 'cardSpese', type: 'button', onclick: () => go('spese') },
+    ct('Spese', 'receipt', '#E3EFC4', '#5A6A12'),
+    h('span', { class: 'det' }, h('span', { class: 'big num' }, formatEuro(mx.total)), h('span', { class: 'small' }, cap(MONTHS[t.getMonth()]) + ' · famiglia'),
+      h('span', { class: 'bar' }, mx.cats.length ? mx.cats.map(c => h('i', { style: { flex: String(c.amount), background: c.color } })) : h('i', { style: { flex: '1', background: '#EFEEE9' } })),
+      h('span', { class: 'leg' }, mx.cats.slice(0, 2).map(c => h('span', {}, h('i', { style: { background: c.color } }), c.id + ' ' + c.pct + '%')))),
+    sm('smSpese', shortEuro(mx.total), 'spesi a ' + MONTHS[t.getMonth()])));
 
   const timerR = fam.routines.find(r => r.kind === 'timer');
   const remind = fam.routines.find(r => r.kind === 'promemoria' && !routineDone(r, t));
-  grid.append(h('section', { class: 'card' },
-    h('button', { class: 'ct', onclick: () => go('routine') }, h('span', { class: 'ic', style: { background: '#F8E4EC' } }, icon('heart', { size: 17, color: '#C9557F' })), 'Routine'),
-    timerR ? timerBox(timerR) : null,
-    remind ? h('div', { class: 'med' }, remind.text + (remind.time ? ' · ' + remind.time : ''), h('span', {}, [remind.who, remind.note].filter(Boolean).join(' · ') || 'promemoria')) : null,
-    !timerR && !remind ? h('div', { class: 'small' }, 'Nessuna routine per oggi') : null));
-  wrap.append(grid);
+  const rc = remind ? personColor(remind.who, fam.members) : null;
+  cards.append(h('section', { class: 'card', id: 'cardRoutine' },
+    h('button', { class: 'ct', type: 'button', onclick: () => go('routine') }, h('span', { class: 'ic', style: { background: '#F8D4E4' } }, icon('heart', { size: 18, color: '#B24A75' })), 'Routine'),
+    h('div', { class: 'det' },
+      timerR ? timerBox(timerR, fam.members) : null,
+      remind ? h('div', { class: 'med', style: { '--pc': rc.ring, '--bg': rc.tint } }, remind.text + (remind.time ? ' · ' + remind.time : ''), h('span', {}, [remind.who, remind.note].filter(Boolean).join(' · ') || 'promemoria')) : null,
+      !timerR && !remind ? h('div', { class: 'small' }, 'Nessuna routine per oggi') : null),
+    h('button', { class: 'sm smbtn', type: 'button', onclick: () => go('routine') }, h('span', { class: 'v num', id: 'smRoutine' }, String(todo)), h('span', { class: 'u' }, todo === 1 ? 'cosa da fare' : 'cose da fare'))));
+  wrap.append(cards);
   return wrap;
 }
 
@@ -411,9 +386,10 @@ function toggleTimer(r) {
   else timers.set(r.id, { end: Date.now() + (tm ? tm.left : r.mins * 60000), left: 0 });
   render();
 }
-function timerBox(r) {
+function timerBox(r, members = []) {
   const running = !!timers.get(r.id)?.end;
-  return h('div', { class: 'timer' }, icon('timer', { size: 18, color: '#7A5270' }),
+  const c = personColor(r.who, members);
+  return h('div', { class: 'timer', style: { '--pc': c.ring } },
     h('div', {}, h('div', { class: 'tt' }, r.text), h('div', { class: 'ts num' }, [r.who, timers.has(r.id) ? null : r.time].filter(Boolean).join(' · '),
       timers.has(r.id) ? h('span', { 'data-timer': r.id }, timerLeft(r)) : null)),
     h('button', { class: 'pbtn', 'aria-label': running ? 'Pausa' : 'Avvia timer', onclick: () => toggleTimer(r) }, icon(running ? 'pause' : 'play', { size: 18, color: '#6B4E00' })));
@@ -434,27 +410,26 @@ function tileCount(l) {
 function renderListe() {
   const ul = userLists();
   if (currentId && (!lists.has(currentId) || isFamily(lists.get(currentId)))) currentId = null;
-  const wrap = h('div', { class: 'screen s-liste' });
+  const wrap = h('div', { class: 'screen s-liste' + (currentId ? ' open' : '') });
   const cur = currentId ? lists.get(currentId) : null;
-  // «+» nell'intestazione: apre la finestra «Aggiungi» (Voce lista, o Missione se la lista aperta è Premi)
-  const addBtn = plusBtn('addTop', 'Aggiungi', () => defaultAddType('liste', cur ? listKind(cur) : ''), () => cur ? (listKind(cur) === 'premi' ? { premi: cur.id, who: premiKid || '' } : { list: cur.id }) : {});
-  wrap.append(topBar({ back: { id: 'backBtn', fn: () => (currentId ? go('liste', null) : go('oggi')) }, title: 'Le mie ', bold: 'liste',
-    sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill(), extra: addBtn }));
-  if (cur) { wrap.append(listKind(cur) === 'premi' ? renderPremi(cur) : renderList(cur)); return wrap; }
-  // griglia 2 colonne di schede grandi: icona, nome 22 px, conteggio, avatar con anello del colore persona
+  if (cur) {
+    wrap.append(crumb('backBtn', 'Tutte le liste', () => go('liste', null)));
+    wrap.append(listKind(cur) === 'premi' ? renderPremi(cur) : renderList(cur));
+    return wrap;
+  }
+  // griglia di schede grandi: 2 colonne su telefono, 3 da 700 px; nessuna scheda «Nuova lista» (si crea dal ＋ in alto)
   const members = family().members;
   const grid = h('div', { class: 'lgrid', id: 'listGrid' });
   for (const l of ul) {
     const k = listKind(l); const K = KINDS[k] || KINDS.lista;
-    grid.append(h('button', { class: 'ltile', 'data-id': l.id, 'data-kind': k, style: { background: K.tile }, onclick: () => openList(l.id) },
+    grid.append(h('button', { class: 'ltile', type: 'button', 'data-id': l.id, 'data-kind': k, style: { background: K.tile }, onclick: () => openList(l.id) },
       h('span', { class: 'ti', 'aria-hidden': 'true' }, K.icon),
       h('span', { class: 'go', 'aria-hidden': 'true' }, icon('next', { size: 16, width: 3, color: '#3E3650' })),
       h('span', { class: 'tn' }, listLabel(l)),
       h('span', { class: 'tc' }, tileCount(l)),
       h('span', { class: 'avs' }, listParticipants(l).map(w => avatar(w, members, 'a')))));
   }
-  grid.append(h('button', { id: 'tab-new', class: 'ltile newtile', 'aria-label': 'Nuova lista', onclick: e => openAdd('voce', e.currentTarget, { mode: 'newlist' }) },
-    h('span', { class: 'ti', 'aria-hidden': 'true' }, icon('plus', { size: 28, width: 3, color: '#6A5A86' })), h('span', { class: 'tn' }, 'Nuova lista')));
+  if (!ul.length) grid.append(h('p', { class: 'hint empty' }, 'Nessuna lista. Tocca ＋ in alto per crearne una o per unirti con un link.'));
   wrap.append(grid);
   return wrap;
 }
@@ -497,7 +472,6 @@ function renderList(l) {
   }
   wrap.append(ul);
   wrap.append(addRow('Aggiungi voce…', text => mutate(x => opSet(x.state, clock, nextId(), { text, done: false, del: false }))));
-  wrap.append(shareCard(l));
   return wrap;
 }
 
@@ -555,7 +529,6 @@ function renderPremi(l) {
   });
   if (!missions.length) ul.append(h('li', { class: 'hint' }, kid ? 'Nessuna missione per ' + kid.name + '.' : 'Nessuna missione.'));
   wrap.append(ul);
-  if (kid) wrap.append(h('button', { id: 'missionOpen', class: 'addopen', onclick: e => openAdd('missione', e.currentTarget, { premi: l.id, who: kid.name }) }, icon('plus', { size: 18, width: 2.6 }), 'Nuova missione per ' + kid.name));
   if (premiEdit || !pv.kids.length) {
     wrap.append(h('form', { id: 'kidForm', class: 'card formcard', onsubmit: e => {
       e.preventDefault(); const n = $('#kidInput').value.trim(); if (!n) return;
@@ -569,7 +542,6 @@ function renderPremi(l) {
       field('Stelline necessarie', h('input', { id: 'targetInput', type: 'number', min: '1', max: '99', value: String(pv.target) })),
       h('button', { type: 'submit' }, 'Salva premio')));
   }
-  wrap.append(shareCard(l));
   return wrap;
 }
 
@@ -583,8 +555,6 @@ function renderCalendario() {
   if (calWho && !fam.members.find(m => m.name === calWho)) calWho = '';
   const evs = fam.events.filter(e => !calWho || e.who === calWho || !e.who);
   const wrap = h('div', { class: 'screen s-cal' });
-  wrap.append(topBar({ title: 'Calendario', sub: 'Eventi e promemoria della famiglia', pill: statusPill(),
-    extra: plusBtn('calAdd', 'Aggiungi', 'evento', () => ({ who: calWho, date: calSel })) }));
   // filtri come tessere colorate: sfondo tinto, fascia inferiore 5 px e avatar con anello nel colore della persona
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filtra per persona' });
   chips.append(h('button', { class: 'chip' + (calWho ? '' : ' on'), 'aria-pressed': String(!calWho), onclick: () => { calWho = ''; render(); } },
@@ -648,9 +618,8 @@ function renderSpese() {
   const fam = family();
   const mx = monthExpenses(fam.expenses, t);
   const wrap = h('div', { class: 'screen s-spese' });
-  wrap.append(topBar({ title: 'Spese', sub: cap(MONTHS[t.getMonth()]) + ' ' + t.getFullYear() + ' · famiglia', pill: statusPill() }));
   wrap.append(h('section', { class: 'shead' },
-    h('div', { class: 'd' }, 'TOTALE DEL MESE'),
+    h('div', { class: 'd' }, 'TOTALE DI ' + MONTHS[t.getMonth()].toUpperCase() + ' ' + t.getFullYear()),
     h('div', { class: 'big num', id: 'speseTotal' }, formatEuro(mx.total)),
     h('div', { class: 'bar' }, mx.cats.length ? mx.cats.map(c => h('i', { style: { flex: String(c.amount), background: c.color } })) : h('i', { style: { flex: '1', background: 'rgba(255,255,255,.7)' } })),
     h('div', { class: 'legs' }, mx.cats.map(c => h('span', {}, h('i', { style: { background: c.color } }), c.id + ' ' + c.pct + '% · ' + formatEuro(c.amount))))));
@@ -662,9 +631,8 @@ function renderSpese() {
       h('span', { class: 'amt num' }, formatEuro(e.amount)),
       h('button', { class: 'del', 'aria-label': 'Elimina ' + e.text, onclick: () => famMutate(setRec(e.id, { del: true })) }, icon('x', { size: 16, width: 2.4 }))));
   }
-  if (!mx.list.length) ul.append(h('li', { class: 'hint' }, 'Nessuna spesa questo mese.'));
+  if (!mx.list.length) ul.append(h('li', { class: 'hint' }, 'Nessuna spesa questo mese. Tocca ＋ in alto per aggiungerne una.'));
   wrap.append(ul);
-  wrap.append(h('button', { id: 'expenseOpen', class: 'addopen', onclick: e => openAdd('spesa', e.currentTarget) }, icon('plus', { size: 18, width: 2.6 }), 'Nuova spesa'));
   return wrap;
 }
 
@@ -673,75 +641,171 @@ function renderSpese() {
 function renderRoutine() {
   const t = now();
   const fam = family();
+  const pr = routineProgress(fam.routines, t);
   const wrap = h('div', { class: 'screen s-routine' });
-  wrap.append(topBar({ back: { id: 'routineBack', fn: () => go('altro') }, title: 'Routine', sub: 'Abitudini, timer e promemoria locali', pill: statusPill() }));
-  const ul = h('ul', { id: 'routines', class: 'kgrp' });
-  fam.routines.forEach((r, i) => {
+  wrap.append(h('section', { class: 'sum' },
+    h('div', { class: 'a1' }, h('span', { class: 'at' }, 'Oggi'), h('span', { class: 'ac num', id: 'routineCount' }, pr.done + ' di ' + pr.total + ' fatte'),
+      fam.routines.length ? h('button', { id: 'routineEdit', class: 'klink', type: 'button', onclick: () => { routineEdit = !routineEdit; render(); } }, routineEdit ? 'Fine' : 'Modifica') : null),
+    h('div', { class: 'prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(pr.total), 'aria-valuenow': String(pr.done) },
+      h('i', { 'data-list': 'routine', 'data-to': String(pr.pct), style: { width: (progPrev.has('routine') ? progPrev.get('routine') : pr.pct) + '%' } }))));
+  const ul = h('ul', { id: 'routines', class: 'rl' });
+  for (const r of fam.routines) {
     const done = routineDone(r, t);
-    ul.append(h('li', { class: 'kit' + (done ? ' done' : ''), 'data-id': r.id },
-      h('div', { class: 'kic', style: { background: KIC[(i + 3) % KIC.length] }, 'aria-hidden': 'true' }, r.icon || (r.kind === 'timer' ? '⏱️' : '🔔')),
-      h('div', { class: 'txt' }, h('span', { class: 'nm' }, r.text),
-        h('div', { class: 'q' }, [r.day && r.day !== ymd(t) ? shortDay(r.day) : '', r.time, r.who, r.kind === 'timer' ? 'timer ' + r.mins + ' min' : (done ? 'Fatto oggi!' : r.note || 'promemoria')].filter(Boolean).join(' · '),
-          r.kind === 'timer' && timers.has(r.id) ? [' · ', h('span', { 'data-timer': r.id }, timerLeft(r))] : null)),
-      h('div', { class: 'rt' },
-        h('button', { class: 'del', 'aria-label': 'Elimina ' + r.text, onclick: () => famMutate(setRec(r.id, { del: true })) }, icon('x', { size: 16, width: 2.4 })),
-        r.kind === 'timer'
-          ? h('button', { class: 'kcb play', 'aria-label': timers.get(r.id)?.end ? 'Pausa' : 'Avvia timer', onclick: () => toggleTimer(r) }, icon(timers.get(r.id)?.end ? 'pause' : 'play', { size: 20, color: '#6B4E00' }))
-          : h('button', { class: 'kcb' + (done ? ' on' : ''), 'aria-pressed': String(done), 'aria-label': 'Fatto oggi: ' + r.text, onclick: () => famMutate(setRec(r.id, { date: done ? '' : ymd(now()) })) },
-            done ? icon('check', { size: 20, width: 3.2, color: '#1F5A3A' }) : null))));
-  });
-  if (!fam.routines.length) ul.append(h('li', { class: 'hint' }, 'Nessuna routine. Aggiungine una qui sotto.'));
+    const c = personColor(r.who, fam.members);
+    const running = !!timers.get(r.id)?.end;
+    ul.append(h('li', { class: 'ri' + (done ? ' done' : ''), 'data-id': r.id, 'data-who': r.who || '', style: { '--pc': c.ring, '--bg': c.tint, '--bd': c.bd } },
+      h('div', { class: 'e', 'aria-hidden': 'true' }, r.icon || (r.kind === 'timer' ? '⏱️' : '🔔')),
+      h('div', { class: 'mid' }, h('span', { class: 'nm' }, r.text + (r.kind === 'timer' ? ' · ' + r.mins + ' min' : '')),
+        h('div', { class: 'q num' }, [r.day && r.day !== ymd(t) ? shortDay(r.day) : '', r.time, r.kind === 'timer' ? 'timer ' + r.mins + ' min' : (done ? 'Fatto oggi!' : r.note || '')].filter(Boolean).join(' · ') || 'promemoria',
+          r.kind === 'timer' && timers.has(r.id) ? [' · ', h('span', { 'data-timer': r.id }, timerLeft(r))] : null),
+        r.who ? whoPill(r.who, fam.members) : null),
+      routineEdit ? h('button', { class: 'del', 'aria-label': 'Elimina ' + r.text, onclick: () => famMutate(setRec(r.id, { del: true })) }, icon('x', { size: 16, width: 2.4 })) : null,
+      r.kind === 'timer'
+        ? h('button', { class: 'kcb play', 'aria-label': running ? 'Pausa' : 'Avvia timer', onclick: () => toggleTimer(r) }, icon(running ? 'pause' : 'play', { size: 20, color: '#6B4E00' }))
+        : h('button', { class: 'kcb' + (done ? ' on' : ''), 'aria-pressed': String(done), 'aria-label': 'Fatto oggi: ' + r.text, onclick: () => famMutate(setRec(r.id, { date: done ? '' : ymd(now()) })) },
+          done ? icon('check', { size: 22, width: 3.2, color: '#1F5A3A' }) : null)));
+  }
+  if (!fam.routines.length) ul.append(h('li', { class: 'hint' }, 'Nessuna routine. Tocca ＋ in alto per un promemoria o un timer.'));
   wrap.append(ul);
-  wrap.append(h('button', { id: 'routineOpen', class: 'addopen', onclick: e => openAdd('promemoria', e.currentTarget) }, icon('plus', { size: 18, width: 2.6 }), 'Nuovo promemoria'));
-  wrap.append(h('button', { id: 'timerOpen', class: 'addopen', onclick: e => openAdd('promemoria', e.currentTarget, { timer: true }) }, icon('plus', { size: 18, width: 2.6 }), 'Nuovo timer'));
   return wrap;
 }
 
-// ---- Altro -------------------------------------------------------------------------
+// ---- Impostazioni (zona tecnica, da ⚙) --------------------------------------------
 
-function renderAltro() {
+const setRow = ({ id, emoji, bg, title, sub, right, onclick, tag }) => h(onclick ? 'button' : 'div', { id, class: 'sr', ...(onclick ? { type: 'button', onclick } : {}), ...(tag || {}) },
+  h('span', { class: 'si', style: { background: bg }, 'aria-hidden': 'true' }, emoji),
+  h('span', { class: 'mid' }, h('span', { class: 'tx' }, title), sub ? h('span', { class: 'sb' }, sub) : null), right || null,
+  onclick ? icon('next', { size: 20, width: 2.4, color: '#8A8296', cls: 'chev' }) : null);
+const setGroup = (label, ...rows) => h('section', { class: 'sg' }, h('h2', { class: 'sl' }, label), h('div', { class: 'grp sgrp' }, rows));
+
+function renderImpostazioni() {
+  const wrap = h('div', { class: 'screen s-set' + (setView ? ' sub' : '') });
+  if (setView === 'share') return renderShare(wrap);
+  if (setView === 'persone') return renderPersone(wrap);
+  if (setView === 'dispositivi') return renderDispositivi(wrap);
   const fam = family();
-  const fr = familyRoom();
-  const wrap = h('div', { class: 'screen s-altro' });
-  wrap.append(topBar({ title: 'Altro', sub: 'Famiglia, condivisione e impostazioni', pill: statusPill() }));
+  const [, stTitle, stSub] = STATUS[syncState];
+  const sav = h('span', { class: 'sav' }, fam.members.slice(0, 5).map(m => avatar(m.name, fam.members, 'a')));
+  wrap.append(
+    setGroup('PRIVACY E CONDIVISIONE',
+      setRow({ id: 'rowLocal', emoji: '🔒', bg: '#E4DDF8', title: stTitle, sub: stSub, right: statusChip() }),
+      setRow({ id: 'rowShare', emoji: '🔗', bg: '#C9EFE0', title: 'Link e chiave di condivisione', sub: 'La chiave non lascia mai il dispositivo', onclick: () => { setView = 'share'; render(); app.scrollTop = 0; } })),
+    setGroup('FAMIGLIA E DISPOSITIVI',
+      setRow({ id: 'rowPeople', emoji: '👨‍👩‍👧‍👦', bg: '#FDEBE3', title: 'Persone', sub: fam.members.length ? null : 'Nessuna persona', right: sav, onclick: () => { setView = 'persone'; render(); app.scrollTop = 0; } }),
+      setRow({ id: 'rowDevices', emoji: '📱', bg: '#E6F0FB', title: 'Dispositivi', sub: 'Questo dispositivo · ' + (relayUrl ? 'sync cifrata' : '1 collegato'), onclick: () => { setView = 'dispositivi'; render(); app.scrollTop = 0; } })),
+    h('section', { class: 'sg' }, h('h2', { class: 'sl' }, 'DATI'), h('div', { class: 'grp sgrp' },
+      h('div', { class: 'sbtns' },
+        h('button', { id: 'exportBtn', type: 'button', onclick: exportData }, h('span', { 'aria-hidden': 'true' }, '⬆️'), 'Esporta'),
+        h('button', { id: 'importBtn', type: 'button', onclick: () => $('#importFile').click() }, h('span', { 'aria-hidden': 'true' }, '⬇️'), 'Importa')),
+      notice && setView === '' ? h('p', { id: 'dataMsg', class: 'hint dmsg', role: 'status' }, notice) : null,
+      h('button', { id: 'demoBtn', class: 'linkbtn demo', type: 'button', disabled: demoLoaded, onclick: () => loadDemo() }, demoLoaded ? 'Dati demo già caricati' : 'Carica dati demo (famiglia inventata)'))),
+    setGroup('OPZIONALE',
+      setRow({ id: 'rowMeteo', emoji: '☁️', bg: '#FFF3C4', title: 'Meteo', sub: meteo ? 'Acceso · per ora nessuna richiesta di rete' : 'Spento · usa internet se acceso',
+        right: h('button', { id: 'meteoToggle', class: 'sw2' + (meteo ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(meteo), 'aria-label': 'Meteo', onclick: () => { meteo = !meteo; render(); track(store.setMeta('meteo', meteo)); $('#meteoToggle')?.focus(); } }) })),
+    h('button', { id: 'wipeBtn', class: 'danger', type: 'button', onclick: wipeAll }, h('span', { 'aria-hidden': 'true' }, '🗑️'), 'Rimuovi i dati da questo telefono'));
+  return wrap;
+}
 
-  const mem = h('section', { class: 'card sect' }, h('h2', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#E4DDF8' } }, icon('users', { size: 17, color: '#4A3C86' })), 'Famiglia'));
-  const ml = h('ul', { id: 'members', class: 'rows' });
+function shareToken(l) { return l.kind === 'passphrase' ? encodePassphraseToken(b64uDecode(l.salt)) : encodeKeyToken(b64uDecode(l.secret)); }
+function renderShare(wrap) {
+  wrap.append(crumb('setBack', 'Impostazioni', () => { setView = ''; render(); }));
+  wrap.append(h('section', { class: 'card sintro' }, h('h2', {}, 'Link e chiave di condivisione'),
+    h('p', { class: 'hint' }, 'Ogni lista e lo spazio famiglia hanno la loro chiave. La chiave sta dopo il # del link e non viene mai inviata al server: il relay vede solo dati cifrati.'),
+    h('button', { id: 'joinOpen', class: 'soft', type: 'button', onclick: e => openAdd('voce', e.currentTarget, { mode: 'join' }) }, 'Unisciti con link o chiave')));
+  const rooms = [...familyRooms(), ...userLists()];
+  if (!familyRoom()) wrap.append(h('button', { id: 'famCreate', class: 'soft', type: 'button', onclick: async () => { await ensureFamily(); render(); } }, 'Crea lo spazio famiglia'));
+  const box = h('div', { class: 'shlist', id: 'shareList' });
+  for (const l of rooms) {
+    const fam = isFamily(l);
+    const title = fam ? 'Famiglia' : listLabel(l);
+    const K = fam ? { icon: '👨‍👩‍👧‍👦', tile: '#FDEBE3' } : (KINDS[listKind(l)] || KINDS.lista);
+    const token = shareToken(l);
+    const link = buildShareLink(location.origin + location.pathname, token);
+    const open = shareRoom === l.id;
+    const card = h('div', { class: 'card shcard', 'data-id': l.id, 'data-title': title },
+      h('div', { class: 'shr' }, h('span', { class: 'si', style: { background: K.tile }, 'aria-hidden': 'true' }, K.icon),
+        h('span', { class: 'mid' }, h('span', { class: 'tx' }, title), h('span', { class: 'sb' }, fam ? 'Membri, calendario, spese e routine' : l.kind === 'passphrase' ? 'Con passphrase: il link ha solo il salt' : 'Link con chiave casuale a 256 bit')),
+        h('button', { class: 'shcopy', type: 'button', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(link); b.textContent = 'Copiato!'; } catch { shareRoom = l.id; render(); } } }, 'Copia link')),
+      h('div', { class: 'shrow' },
+        h('button', { class: 'linkbtn shshow', type: 'button', 'aria-expanded': String(open), onclick: () => { shareRoom = open ? null : l.id; render(); } }, open ? 'Nascondi link e chiave' : 'Mostra link e chiave'),
+        fam ? null : h('button', { class: 'linkbtn danger shdel', type: 'button', onclick: async () => {
+          if (!confirm('Eliminare «' + title + '» da questo dispositivo? Le altre copie e il relay restano.')) return;
+          await store.deleteList(l.id); lists.delete(l.id); keyCache.delete(l.id);
+          if (currentId === l.id) currentId = null;
+          render();
+        } }, 'Rimuovi da questo dispositivo')));
+    if (open) card.append(h('div', { class: 'sharepanel' },
+      h('p', { class: 'hint' }, l.kind === 'passphrase' ? 'Invia il link e comunica la passphrase a parte.' : 'Chi ha questo link legge e modifica.'),
+      h('div', { class: 'linkbox shlink' }, link),
+      h('p', { class: 'hint' }, 'Oppure solo la chiave:'), h('div', { class: 'linkbox shkey' }, token)));
+    box.append(card);
+  }
+  if (!rooms.length) box.append(h('p', { class: 'hint' }, 'Ancora nessuna lista da condividere.'));
+  wrap.append(box);
+  return wrap;
+}
+function renderPersone(wrap) {
+  const fam = family();
+  wrap.append(crumb('setBack', 'Impostazioni', () => { setView = ''; render(); }));
+  const ml = h('ul', { id: 'members', class: 'grp sgrp' });
   for (const m of fam.members) {
     const c = PALETTE[m.color % PALETTE.length];
-    ml.append(h('li', { class: 'mrow' }, h('div', { class: 'a22 big ring', style: { background: c.bg, color: c.fg, '--pc': c.ring } }, initial(m.name)),
-      h('span', { class: 'nm' }, m.name), h('span', { class: 'small' }, m.kind === 'bambino' ? 'bambino' : 'adulto'),
-      h('button', { class: 'del', 'aria-label': 'Rimuovi ' + m.name, onclick: () => famMutate(setRec(m.id, { del: true })) }, icon('x', { size: 16, width: 2.4 }))));
+    ml.append(h('li', { class: 'sr mrow', 'data-who': m.name }, h('span', { class: 'a22 big ring', style: { background: c.bg, color: c.fg, '--pc': c.ring } }, initial(m.name)),
+      h('span', { class: 'mid' }, h('span', { class: 'tx' }, m.name), h('span', { class: 'sb' }, m.kind === 'bambino' ? 'bambino' : 'adulto')),
+      h('button', { class: 'del', 'aria-label': 'Rimuovi ' + m.name, onclick: () => { if (confirm('Rimuovere ' + m.name + '?')) famMutate(setRec(m.id, { del: true })); } }, icon('x', { size: 16, width: 2.4 }))));
   }
-  if (!fam.members.length) ml.append(h('li', { class: 'hint' }, 'Nessun membro: aggiungi le persone di casa (solo nomi o soprannomi).'));
-  mem.append(ml);
-  mem.append(h('button', { id: 'memberOpen', class: 'addopen', onclick: e => openAdd('persona', e.currentTarget) }, icon('plus', { size: 18, width: 2.6 }), 'Aggiungi persona'));
-  wrap.append(mem);
-
-  wrap.append(h('button', { id: 'goRoutine', class: 'card cardbtn rowbtn', onclick: () => go('routine') },
-    h('span', { class: 'ic', style: { background: '#F8E4EC' } }, icon('heart', { size: 17, color: '#C9557F' })),
-    h('span', { class: 'rbt' }, h('span', { class: 'nm' }, 'Routine'), h('span', { class: 'small' }, fam.routines.length + ' tra timer e promemoria')), icon('next', { size: 18, color: '#61706A' })));
-
-  const sh = h('section', { class: 'card sect' }, h('h2', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#E4DDF8' } }, icon('share', { size: 17, color: '#4A3C86' })), 'Famiglia condivisa'),
-    h('p', { class: 'hint' }, 'Membri, calendario, spese e routine stanno in uno spazio cifrato end-to-end. Condividi il link con chi vive con te: la chiave dopo # non va al server.'));
-  if (fr) sh.append(shareCard(fr, 'fam', 'Condividi la famiglia'));
-  else sh.append(h('button', { id: 'famCreate', onclick: async () => { await ensureFamily(); render(); } }, 'Crea lo spazio famiglia'));
-  wrap.append(sh);
-
-  wrap.append(h('section', { class: 'card sect' }, h('h2', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#E3F3EB' } }, icon('gear', { size: 17, color: '#1E8A63' })), 'Sincronizzazione'),
-    h('p', { class: 'hint', id: 'relayInfo' }, relayUrl ? 'Relay: ' + relayUrl : 'Solo locale: nessun server di sync impostato.'),
-    h('button', { id: 'settingsBtn', class: 'soft', onclick: () => { $('#relayInput').value = relayUrl; $('#settings').showModal(); } }, 'Server di sync (relay)')));
-
-  wrap.append(h('section', { class: 'card sect' }, h('h2', {}, 'Dati di esempio'),
-    h('p', { class: 'hint' }, 'Carica una famiglia inventata (Lia, Nico, Mamma, Papà) per provare l\'app. Si aggiunge ai tuoi dati, che restano intatti.'),
-    h('button', { id: 'demoBtn', class: 'soft', disabled: demoLoaded, onclick: () => loadDemo() }, demoLoaded ? 'Dati demo già caricati' : 'Carica dati demo')));
-
-  wrap.append(h('section', { class: 'card sect privacy' }, h('h2', {}, 'Privacy'),
-    h('ul', { class: 'bul' },
-      h('li', {}, 'Tutto è salvato solo su questo dispositivo (IndexedDB) e funziona offline.'),
-      h('li', {}, 'Quello che condividi viaggia cifrato AES-GCM: il relay vede solo blob opachi.'),
-      h('li', {}, 'Nessun account, nessuna pubblicità, nessun tracciamento.'))));
+  if (!fam.members.length) ml.append(h('li', { class: 'hint pad' }, 'Nessuna persona.'));
+  wrap.append(h('section', { class: 'sg' }, h('h2', { class: 'sl' }, 'PERSONE'), ml,
+    h('p', { class: 'hint pad' }, 'Per aggiungere una persona (solo nome o soprannome) tocca ＋ in alto.')));
   return wrap;
+}
+function renderDispositivi(wrap) {
+  const [, stTitle, stSub] = STATUS[syncState];
+  wrap.append(crumb('setBack', 'Impostazioni', () => { setView = ''; render(); }));
+  wrap.append(setGroup('DISPOSITIVI',
+    setRow({ id: 'rowThis', emoji: '📱', bg: '#E6F0FB', title: 'Questo dispositivo', sub: 'ID locale ' + deviceId + ' · dati in IndexedDB' }),
+    setRow({ id: 'rowSync', emoji: '🔒', bg: '#E4DDF8', title: stTitle, sub: stSub, right: statusChip() })));
+  wrap.append(setGroup('SERVER DI SYNC',
+    setRow({ id: 'rowRelay', emoji: '🛰️', bg: '#C9EFE0', title: 'Relay', sub: relayUrl ? relayUrl : 'Nessuno · solo locale',
+      right: h('button', { id: 'relayBtn', class: 'soft small2', type: 'button', onclick: () => { $('#relayInput').value = relayUrl; $('#settings').showModal(); } }, 'Modifica') })));
+  wrap.append(h('p', { class: 'hint pad' }, 'Gli altri dispositivi si collegano aprendo il link della famiglia o di una lista (Link e chiave di condivisione).'));
+  return wrap;
+}
+
+async function exportData() {
+  const data = buildExport([...lists.values()], { familyId, meteo });
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  const a = h('a', { href: url, download: 'liste-privacy-' + ymd(now()) + '.json' });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  notice = 'Esportate ' + data.lists.length + ' stanze. Il file contiene le chiavi: tienilo al sicuro.'; render();
+}
+async function importText(text) {
+  let parsed;
+  try { parsed = parseExport(JSON.parse(text)); } catch { parsed = { error: 'File non valido: JSON illeggibile.' }; }
+  if (parsed.error) { notice = parsed.error; render(); return 0; }
+  let n = 0;
+  for (const l of parsed.lists) {
+    const { roomId } = await deriveKeys(b64uDecode(l.secret));
+    if (roomId !== l.id) continue;                       // segreto e id devono corrispondere
+    if (lists.has(l.id)) commit(l.id, x => ({ ...x, state: mergeStates(x.state, l.state) }));
+    else await persist({ ...newListRecord({ id: l.id, secret: l.secret, kind: l.kind, salt: l.salt, title: l.title }), listKind: l.listKind || '', state: mergeStates({}, l.state), created: l.created || Date.now() });
+    for (const r of Object.values(lists.get(l.id).state)) for (const c of Object.values(r.f || {})) clock.observe(c.t);
+    n++;
+  }
+  if (!familyRoom() && parsed.meta.familyId && lists.has(parsed.meta.familyId)) { familyId = parsed.meta.familyId; await store.setMeta('familyId', familyId); }
+  notice = n ? 'Importate ' + n + (n === 1 ? ' stanza.' : ' stanze.') : 'Nessuna stanza valida nel file.';
+  render(); scheduleSync(200);
+  return n;
+}
+async function wipeAll() {
+  if (!confirm('Rimuovere tutti i dati da questo telefono? Liste, famiglia e impostazioni vengono cancellate qui. Le copie sugli altri dispositivi restano.')) return;
+  await store.clearAll();
+  await store.setMeta('device', deviceId);
+  lists.clear(); keyCache.clear(); timers.clear(); progPrev.clear();
+  familyId = null; demoLoaded = false; meteo = false; relayUrl = defaultRelay; currentId = null; notice = '';
+  setStatus(relayUrl ? 'ok' : 'local');
+  go('oggi', null);
 }
 
 // ---- Finestra «Aggiungi» comune ----------------------------------------------------
@@ -767,7 +831,7 @@ function openAdd(type, originEl, preset = {}) {
   root.append(dim, win);
   renderAdd();
   root.hidden = false;
-  app.inert = true; $('#nav').inert = true;
+  app.inert = true; $('#nav').inert = true; $('#hd').inert = true;
   document.documentElement.dataset.sheet = 'open';
   const focus = () => $('#addSheet input')?.focus({ preventScroll: true });
   if (reduceMotion() || !add.origin || !add.origin.width) { root.dataset.anim = 'open'; focus(); return; }
@@ -797,7 +861,7 @@ function closeAdd(instant = false) {
   if (!add || root.hidden || (root.dataset.anim === 'closing' && !instant)) return;
   const o = add.origin;
   const done = () => {
-    root.hidden = true; root.replaceChildren(); root.dataset.anim = 'closed'; app.inert = false; $('#nav').inert = false; delete document.documentElement.dataset.sheet; add = null;
+    root.hidden = true; root.replaceChildren(); root.dataset.anim = 'closed'; app.inert = false; $('#nav').inert = false; $('#hd').inert = false; delete document.documentElement.dataset.sheet; add = null;
     pendingJoin = null; notice = '';                   // un'unione abbandonata (link #key=p1 con passphrase) non resta in memoria
   };
   if (instant || reduceMotion() || !o || !o.width) { done(); return; }
@@ -888,8 +952,9 @@ function renderAdd() {
         onclick: () => { add.v.timer = !add.v.timer; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, '⏱️'), h('span', { id: 'addTimerTxt' }, add.v.timer ? timerBanner(add.v.mins) : 'Rendilo un timer (durata in minuti)')) : null,
       mode === 'newlist' ? h('p', { class: 'hint' }, 'Senza passphrase viene generata una chiave casuale a 256 bit.') : null,
       people,
-      t === 'voce' ? h('div', { class: 'modes' }, [['item', 'Aggiungi una voce'], ['newlist', 'Crea una nuova lista'], ['join', 'Unisciti con link o chiave']].filter(([m]) => m !== mode).map(([m, label]) =>
-        h('button', { type: 'button', class: 'linkbtn', id: 'mode-' + m, onclick: () => { add.mode = m; add.error = ''; notice = ''; renderAdd(); $('#addSheet input')?.focus({ preventScroll: true }); } }, label))) : null,
+      // v5: «Crea una nuova lista» e «Unisciti» raggiungibili da qualunque tipo (il ＋ è unico)
+      h('div', { class: 'modes' }, [['item', 'Aggiungi una voce'], ['newlist', 'Crea una nuova lista'], ['join', 'Unisciti con link o chiave']].filter(([m]) => m !== mode && (m !== 'item' || t === 'voce')).map(([m, label]) =>
+        h('button', { type: 'button', class: 'linkbtn', id: 'mode-' + m, onclick: () => { add.type = 'voce'; add.mode = m; add.error = ''; notice = ''; renderAdd(); $('#addSheet input')?.focus({ preventScroll: true }); } }, label))),
       add.error ? h('p', { id: mode === 'join' ? 'notice' : 'formError', class: 'err', role: 'alert' }, add.error) : null,
       h('button', { type: 'submit', id: mode === 'join' ? 'joinBtn' : mode === 'newlist' ? 'newList' : 'addSave', class: 'save' }, icon('check', { size: 22, width: 3.2, color: '#1F4D38' }), mode === 'join' ? 'Unisciti' : mode === 'newlist' ? 'Crea lista' : 'Salva')));
   if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
@@ -928,32 +993,40 @@ async function saveAdd() {
 
 // ---- Render + nav ---------------------------------------------------------------------
 
-const NAV = ['oggi', 'liste', 'calendario', 'spese', 'altro'];
-function screenColor() {
-  if (screen === 'liste') {
-    const l = currentId && lists.get(currentId);
-    return l && !isFamily(l) ? SCREEN_COLORS[listKind(l)] || SCREEN_COLORS.lista : SCREEN_COLORS.liste;
-  }
-  return SCREEN_COLORS[screen] || SCREEN_COLORS.altro;
+const TITLES = { oggi: 'Oggi', liste: 'Liste', calendario: 'Calendario', routine: 'Routine', spese: 'Spese', impostazioni: 'Impostazioni' };
+/** ＋ in alto: tipo e valori preselezionati in base alla schermata (lista aperta, giorno e persona del calendario...). */
+function addContext() {
+  const cur = screen === 'liste' && currentId ? lists.get(currentId) : null;
+  const kind = cur ? listKind(cur) : '';
+  const type = defaultAddType(screen, kind);
+  const preset = cur ? (kind === 'premi' ? { premi: cur.id, who: premiKid || '' } : { list: cur.id })
+    : screen === 'calendario' ? { who: calWho, date: calSel || ymd(now()) } : {};
+  return { type, preset };
 }
 function updateNav() {
-  const idx = Math.max(0, NAV.indexOf(screen === 'routine' ? 'altro' : screen));
+  const idx = NAV_SCREENS.indexOf(screen);
   document.querySelectorAll('#nav .nv').forEach((b, i) => { b.classList.toggle('on', i === idx); if (i === idx) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.documentElement.dataset.screen = screen;
-  liquid?.go(idx, screenColor());
+  $('#title').textContent = TITLES[screen] || 'Oggi';
+  const set = screen === 'impostazioni';
+  $('#setBtn').classList.toggle('on', set); $('#setBtn').setAttribute('aria-pressed', String(set));
+  if (!liquid) return;
+  if (idx < 0) liquid.hide(); else liquid.go(idx, SCREEN_COLORS[screen]);
 }
 
 let lastKey = '';
 const NO_RESTORE = new Set(['joinInput', 'joinPass']);
 function render() {
-  const key = screen + '|' + currentId;
+  const key = screen + '|' + currentId + '|' + setView;
   const focusId = document.activeElement?.id;
   const keep = new Map();
   if (key === lastKey) for (const el of app.querySelectorAll('input[id], select[id]')) if (!NO_RESTORE.has(el.id) && el.type !== 'checkbox') keep.set(el.id, el.value);
-  const views = { oggi: renderOggi, liste: renderListe, calendario: renderCalendario, spese: renderSpese, routine: renderRoutine, altro: renderAltro };
+  const views = { oggi: renderOggi, liste: renderListe, calendario: renderCalendario, spese: renderSpese, routine: renderRoutine, impostazioni: renderImpostazioni };
   const view = (views[screen] || renderOggi)();
   if (key !== lastKey) view.classList.add('enter');          // cambio scheda/schermata: 450 ms (solo quando cambia)
+  const top = app.scrollTop;
   app.replaceChildren(view);
+  if (key === lastKey) app.scrollTop = top;
   const bars = [...app.querySelectorAll('.prog i[data-to]')];
   if (bars.length) requestAnimationFrame(() => requestAnimationFrame(() => { for (const b of bars) { b.style.width = b.dataset.to + '%'; progPrev.set(b.dataset.list, Number(b.dataset.to)); } }));
   popId = null;
@@ -976,11 +1049,13 @@ async function init() {
   store = await openStore();
   let device = await store.getMeta('device');
   if (!device) { device = Array.from(randomBytes(4), b => b.toString(16).padStart(2, '0')).join(''); await store.setMeta('device', device); }
+  deviceId = device;
   clock = new Clock(device);
   const savedRelay = await store.getMeta('relay');
   if (typeof savedRelay === 'string') relayUrl = savedRelay;
   familyId = (await store.getMeta('familyId')) || null;
   demoLoaded = !!(await store.getMeta('demoLoaded'));
+  meteo = (await store.getMeta('meteo')) === true;          // spento di default
   for (const l of await store.listLists()) {
     lists.set(l.id, l);
     for (const r of Object.values(l.state)) for (const c of Object.values(r.f)) clock.observe(c.t);
@@ -990,13 +1065,19 @@ async function init() {
     const v = $('#relayInput').value.trim().replace(/\/+$/, '');
     relayUrl = v; await store.setMeta('relay', v); scheduleSync(50); render();
   });
+  $('#importFile').addEventListener('change', async e => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (file) await importText(await file.text());
+  });
   const navItems = [...document.querySelectorAll('#nav .nv')];
   navItems.forEach((b, i) => b.addEventListener('click', () => {
-    const s = NAV[i];
-    if (s === 'liste') go('liste', null);       // v4: «Liste» apre sempre la griglia
+    const s = NAV_SCREENS[i];
+    if (s === 'liste') go('liste', null);       // «Liste» apre sempre la griglia
     else go(s);
   }));
-  liquid = new Liquid($('#nav'), navItems);
+  $('#addTop').addEventListener('click', e => { const { type, preset } = addContext(); openAdd(type, e.currentTarget, preset); });
+  $('#setBtn').addEventListener('click', () => (screen === 'impostazioni' ? go(prevScreen === 'impostazioni' ? 'oggi' : prevScreen) : go('impostazioni')));
+  liquid = new Liquid($('#navIn'), navItems);
   window.addEventListener('online', () => scheduleSync(100));
   window.addEventListener('offline', () => setStatus('offline'));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(100); });
@@ -1009,7 +1090,7 @@ async function init() {
       if (r) el.textContent = timerLeft(r);
     }
   }, 1000);
-  syncState = relayUrl ? 'ok' : 'local';
+  setStatus(relayUrl ? 'ok' : 'local');
   render();
   await handleHash();
   if (relayUrl) scheduleSync(100);

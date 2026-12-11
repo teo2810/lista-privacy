@@ -21,8 +21,8 @@ test('tipo preselezionato in base alla schermata', () => {
   assert.equal(defaultAddType('calendario'), 'evento');
   assert.equal(defaultAddType('spese'), 'spesa');
   assert.equal(defaultAddType('routine'), 'promemoria');
-  assert.equal(defaultAddType('altro'), 'persona');
-  assert.equal(defaultAddType('oggi'), 'persona');
+  assert.equal(defaultAddType('impostazioni'), 'persona');
+  assert.equal(defaultAddType('oggi'), 'voce');
 });
 
 test('voce lista: nella lista scelta, quantità in nota, per chi', () => {

@@ -18,7 +18,23 @@ Stato: **base funzionante in locale, NON ancora deployata** (vedi checklist).
 - **Offline**: service worker con precache della shell (id di build = hash dei file) e stale-while-revalidate sul solo same-origin; il relay non passa mai dalla cache.
 - **UI**: DOM costruito con `textContent` (nessun `innerHTML` con dati utente) + CSP restrittiva in `public/_headers`.
 
-## Interfaccia v3 · organizzatore di famiglia
+## v5 · struttura fissa (bozza locale, branch `v5-struttura`)
+
+Riferimento: mockup v5 (`mockup-v5.png` + note). Solo dati demo inventati.
+
+- **Struttura fissa**: `.app` = CSS grid (intestazione `auto` / contenuto `1fr` / navigazione `auto`), container query sul `body`; nessuna altezza fissa del contenuto (se non ci sta, scorre solo l'area centrale). L'intestazione e la barra stanno fuori dal contenuto: non si spostano mai.
+- **Intestazione identica ovunque** (h 64, padding 16): scudo 44 · titolo (unica parte che cambia) · **＋** 48 pesca · **⚙** 48 bianco. Nessuna freccia indietro: dentro una lista il ritorno è il pulsante «‹ Tutte le liste» nel contenuto (o la voce Liste). Il test e2e misura le stesse coordinate su Oggi, Liste, lista aperta, Calendario, Routine, Spese e Impostazioni a 390×844, 360×640 e 1024×768.
+- **Navigazione a 5 voci dirette** Oggi · Liste · Calendario · Routine · Spese (niente «Altro»), icona sopra ed etichetta 12 px 800 sotto. Indicatore liquido (`src/liquid.js`) colorato per scheda: pesca #FFD3C2, menta #C9EFE0, lilla #E4DDF8, rosa #F8D4E4, lime #E3EFC4. Sotto i 700 px barra in basso con pillola orizzontale (20% della larghezza); da 700 px barra laterale verticale (230 px) con goccia verticale (`liquidPathV`, l'orientamento si legge dalla disposizione delle voci). In Impostazioni nessuna voce è attiva e la pillola sparisce. 750 ms, salto senza allungamento con `prefers-reduced-motion`.
+- **Un solo ＋** (in alto a destra) apre la finestra «Aggiungi» con l'apertura liquida v4 (700 ms / chiusura 550 ms, la goccia parte dal ＋). Tipo preselezionato: Oggi e Liste → Voce lista (nella lista aperta), Premi → Missione (bambino scelto), Calendario → Evento (giorno e persona del filtro), Routine → Promemoria, Spese → Spesa, Impostazioni → Persona. Dentro la finestra restano Nuova lista, Unisciti con link o chiave (`#key=` e passphrase) e l'interruttore Timer con i minuti reali. Rimossi tutti gli altri «+» e pulsanti di aggiunta (riga Aggiungi della famiglia, scheda Nuova lista, Nuovo promemoria/timer, Nuova spesa/missione, «+» del Calendario). L'aggiunta rapida dentro una lista aperta resta, con l'icona di spunta.
+- **Impostazioni = zona tecnica** (da ⚙, che si evidenzia in lilla): Privacy e condivisione (stato «Solo locale · Attivo» o stato della sync; «Link e chiave di condivisione» con link/chiave di ogni lista e della famiglia, copia, rimozione dal dispositivo e «Unisciti con link o chiave»), Famiglia e dispositivi (Persone con rimozione; Dispositivi con id locale e server di sync), Dati (**Esporta**/**Importa** JSON, dati demo), Opzionale (**Meteo**, spento di default, salvato in locale; in questa versione anche acceso non fa richieste di rete), «Rimuovi i dati da questo telefono» (con conferma). Nessun badge o card tecnica nelle schermate quotidiane.
+- **Adattivo**: <375 px (360×640, 320) tessere riassuntive in Oggi (numero + etichetta: «15 voci nelle liste», «2 eventi oggi», «€ 418 spesi a dicembre», «4 cose da fare»), hero compatta, nav 56 px; 390×844 dettagli completi senza scroll in tutte e 6 le schermate; ≥700 px (1024×768) barra laterale, hero a colonna da 260 px + card 2×2 fluide, Liste 3×2, Calendario/Spese a due colonne, Routine 2 colonne, Impostazioni in due colonne. Zero overflow orizzontale (verificato da e2e).
+- **Demo**: 6 liste (Spesa, Compiti, Premi, To-do, Regali Lia, Gita al mare), 5 routine con righe tinte del colore della persona, spunta/▶ da 48 px e barra «Oggi · 1 di 5 fatte».
+- **Esporta/Importa**: il file JSON contiene le stanze con le loro chiavi (resta sul dispositivo: nessun upload). All'import ogni stanza è accettata solo se il room id corrisponde al segreto; le stanze già presenti si uniscono con il merge LWW.
+- Invariati: pastello, Nunito, colori persona, durate v4 (liquido 750, finestra 700/550, schermata 450, barra 550, spunta 400), percorsi relativi sotto `/lista-privacy/`, SW/offline, E2EE, modalità solo locale.
+
+Screenshot: `npm run build && node scripts/screens.mjs <cartella>` (390×844, 360×640, 1024×768 sotto `/lista-privacy/`, con controllo 404, errori console e richieste esterne).
+
+## Interfaccia v3 · organizzatore di famiglia (storico: in v5 «Altro» e badge di stato sono confluiti in Impostazioni)
 
 Stile pastello adatto ai bambini (crema #FFF9F3, card bianche, angoli morbidi, testi grandi, tap target da 48 px), font Nunito incluso (OFL, `public/fonts/`).
 

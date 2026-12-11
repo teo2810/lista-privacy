@@ -4,24 +4,22 @@ import { fv, recordsByPrefix, visibleItems, getField } from './merge.js';
 // Colore dominante di ogni schermata (indicatore liquido della nav).
 export const SCREEN_COLORS = {
   oggi: '#FFD3C2',      // pesca
-  spesa: '#C9EFE0',     // menta
-  premi: '#FFE7A8',     // giallo
+  liste: '#C9EFE0',     // menta
   calendario: '#E4DDF8',// lilla
-  compiti: '#FFE2C4',   // albicocca
-  todo: '#CFE0FA',      // azzurro
-  lista: '#D3EDF7',     // celeste (liste personalizzate)
-  liste: '#C9EFE0',     // griglia delle liste (menta, come nel mockup v4)
-  spese: '#DDEFC9',     // pistacchio
-  routine: '#F8DCE6',   // rosa
-  altro: '#ECE6DD',     // sabbia
+  routine: '#F8D4E4',   // rosa
+  spese: '#E3EFC4',     // lime
 };
+// v5: 5 voci dirette, nessun «Altro». Impostazioni non è una voce della barra (si apre da ⚙).
+export const NAV_SCREENS = ['oggi', 'liste', 'calendario', 'routine', 'spese'];
 
 export const KINDS = {
-  spesa: { label: 'Spesa', dot: '#1E9A6E', unit: 'presi', icon: '🛒', tile: '#D8F3E3', open: 'da prendere' },
-  compiti: { label: 'Compiti', dot: '#E0A33A', unit: 'fatti', icon: '📚', tile: '#DCEBFC', open: 'da fare' },
-  premi: { label: 'Premi', dot: '#F2B63D', unit: 'fatte', icon: '⭐', tile: '#FFF0BF', open: 'da fare' },
-  todo: { label: 'To-do', dot: '#5B8FC7', unit: 'fatti', icon: '✅', tile: '#E8E1FA', open: 'da fare' },
-  lista: { label: 'Lista', dot: '#3FA3C2', unit: 'fatte', icon: '📝', tile: '#FFE6D6', open: 'da fare' },
+  spesa: { label: 'Spesa', dot: '#1E9A6E', unit: 'presi', icon: '🛒', tile: '#D3F1E3', open: 'da prendere' },
+  compiti: { label: 'Compiti', dot: '#E0A33A', unit: 'fatti', icon: '📚', tile: '#DCEAFB', open: 'da fare' },
+  premi: { label: 'Premi', dot: '#F2B63D', unit: 'fatte', icon: '⭐', tile: '#FFEFB8', open: 'da fare' },
+  todo: { label: 'To-do', dot: '#5B8FC7', unit: 'fatti', icon: '✅', tile: '#E6DEF8', open: 'da fare' },
+  regali: { label: 'Regali', dot: '#D9668F', unit: 'presi', icon: '🎁', tile: '#FADCE8', open: 'idee' },
+  gita: { label: 'Gita', dot: '#E89A78', unit: 'pronte', icon: '🏖️', tile: '#FFE0CF', open: 'da portare' },
+  lista: { label: 'Lista', dot: '#3FA3C2', unit: 'fatte', icon: '📝', tile: '#D3EDF7', open: 'da fare' },
 };
 export const FAMILY_KIND = 'famiglia';
 
@@ -213,6 +211,12 @@ export function demoData(today = new Date()) {
       { kind: 'todo', title: 'To-do', items: [
         { text: 'Prenotare la revisione auto', note: 'Entro fine mese', who: 'Papà' },
         { text: 'Rinnovare abbonamento bus', note: 'Fatto in tabaccheria', who: 'Mamma', done: true }] },
+      { kind: 'regali', title: 'Regali Lia', items: [
+        { text: 'Puzzle degli animali', note: '200 pezzi', who: 'Mamma' }, { text: 'Libro di fiabe', who: 'Papà' },
+        { text: 'Pastelli acquerellabili', note: 'Scatola da 24', who: 'Mamma' }] },
+      { kind: 'gita', title: 'Gita al mare', items: [
+        { text: 'Crema solare', who: 'Mamma' }, { text: 'Secchiello e paletta', who: 'Nico' }, { text: 'Asciugamani', note: '4', who: 'Papà' },
+        { text: 'Cappellini', who: 'Lia' }, { text: 'Merenda', note: 'Frutta e acqua' }] },
     ],
     members: [
       { name: 'Mamma', color: 0, kind: 'adulto' }, { name: 'Papà', color: 1, kind: 'adulto' },
@@ -233,7 +237,9 @@ export function demoData(today = new Date()) {
     routines: [
       { text: 'Preparare lo zaino', time: '07:30', who: 'Nico', kind: 'promemoria', icon: '🎒', date: d(0) },
       { text: 'Timer schermo', time: '18:00', who: 'Nico', kind: 'timer', mins: 30, icon: '⏱️' },
-      { text: 'Sciroppo', time: '20:00', who: 'Lia', kind: 'promemoria', icon: '💊', note: 'promemoria locale' }],
+      { text: 'Apparecchiare la tavola', time: '19:30', who: 'Papà', kind: 'promemoria', icon: '🍽️' },
+      { text: 'Sciroppo', time: '20:00', who: 'Lia', kind: 'promemoria', icon: '💊', note: 'promemoria locale' },
+      { text: 'Lavare i denti', time: '20:30', who: 'Lia', kind: 'promemoria', icon: '🦷' }],
   };
 }
 
@@ -249,7 +255,7 @@ export const ADD_TYPES = [
 /** Tipo preselezionato in base alla schermata da cui si apre la finestra. */
 export function defaultAddType(screen, listKind = '') {
   if (screen === 'liste') return listKind === 'premi' ? 'missione' : 'voce';
-  return { calendario: 'evento', spese: 'spesa', routine: 'promemoria', altro: 'persona', oggi: 'persona' }[screen] || 'voce';
+  return { calendario: 'evento', spese: 'spesa', routine: 'promemoria', impostazioni: 'persona', oggi: 'voce' }[screen] || 'voce';
 }
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -316,3 +322,25 @@ export function timerBanner(mins) {
   return 'Timer attivo: dura ' + n + (n === 1 ? ' minuto' : ' minuti');
 }
 
+
+/** v5: riepilogo Routine di oggi («Oggi · X di Y fatte»): i timer contano come da fare finché non scadono. */
+export function routineProgress(routines, today) {
+  const total = routines.length;
+  const done = routines.filter(r => r.kind !== 'timer' && routineDone(r, today)).length;
+  return { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
+}
+
+/** v5: esportazione/importazione JSON delle stanze (solo locale: il file resta sul dispositivo dell'utente). */
+export const EXPORT_FORMAT = 'liste-privacy-export';
+export function buildExport(lists, meta = {}, now = new Date()) {
+  return { format: EXPORT_FORMAT, version: 1, exported: now.toISOString(), meta: { familyId: meta.familyId || null, meteo: !!meta.meteo },
+    lists: lists.map(l => ({ id: l.id, secret: l.secret, kind: l.kind, salt: l.salt ?? null, title: l.title || '', listKind: l.listKind || '', state: l.state || {}, created: l.created || 0 })) };
+}
+/** Valida un export: -> { lists, meta } oppure { error }. Le stanze senza id/segreto validi vengono scartate. */
+export function parseExport(data) {
+  if (!data || data.format !== EXPORT_FORMAT || !Array.isArray(data.lists)) return { error: 'File non valido: non è un export di Liste Privacy.' };
+  const lists = data.lists.filter(l => l && /^[0-9a-f]{32}$/.test(String(l.id)) && typeof l.secret === 'string' && /^[A-Za-z0-9_-]{43}$/.test(l.secret)
+    && (l.kind === 'key' || l.kind === 'passphrase') && l.state && typeof l.state === 'object');
+  if (!lists.length) return { error: 'Il file non contiene liste da importare.' };
+  return { lists, meta: data.meta || {} };
+}

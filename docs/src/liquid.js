@@ -1,4 +1,4 @@
-// Indicatore "liquido" della barra in basso: pillola SVG separata dietro le voci.
+// Indicatore "liquido" della navigazione (v5: orizzontale in basso o verticale nella barra laterale): pillola SVG separata dietro le voci.
 // Il bordo anteriore parte subito verso la nuova voce, la coda resta indietro (goccia con strozzatura,
 // gradiente dal vecchio al nuovo colore), poi la coda recupera con un leggero rimbalzo. v4: ~750 ms (più lento, leggibile per i bambini).
 
@@ -56,7 +56,35 @@ export function liquidPath(tail, head, cy, R, W) {
     + 'A' + f(rL) + ',' + f(rL) + ' 0 0 1 ' + f(x0) + ',' + f(cy - rL) + 'Z';
 }
 
+/** v5: path verticale (barra laterale). Rettangolo arrotondato tra a e b sull'asse y, largo x0..x1:
+ * allungandosi si stringe al centro (strozzatura) e un po' in coda, come la goccia orizzontale. */
+export function liquidPathV(tail, head, x0, x1, r, L) {
+  const a = Math.min(tail, head), b = Math.max(tail, head);
+  const len = b - a, Wd = x1 - x0;
+  const k = clamp((len - L) / (L * 1.4));
+  const tailTop = tail <= head;
+  const eT = Wd * 0.10 * k, eM = Wd * 0.22 * k;
+  const eA = tailTop ? eT : 0, eB = tailTop ? 0 : eT;
+  const rr = Math.min(r, len / 2);
+  const m = a + len * (tailTop ? 0.42 : 0.58);
+  const f = n => Math.round(n * 100) / 100;
+  const d1 = m - (a + rr), d2 = (b - rr) - m;
+  return 'M' + f(x0 + eA + rr) + ',' + f(a) + 'H' + f(x1 - eA - rr)
+    + 'Q' + f(x1 - eA) + ',' + f(a) + ' ' + f(x1 - eA) + ',' + f(a + rr)
+    + 'C' + f(x1 - eA) + ',' + f(a + rr + d1 * 0.55) + ' ' + f(x1 - eM) + ',' + f(m - d1 * 0.45) + ' ' + f(x1 - eM) + ',' + f(m)
+    + 'C' + f(x1 - eM) + ',' + f(m + d2 * 0.45) + ' ' + f(x1 - eB) + ',' + f(b - rr - d2 * 0.55) + ' ' + f(x1 - eB) + ',' + f(b - rr)
+    + 'Q' + f(x1 - eB) + ',' + f(b) + ' ' + f(x1 - eB - rr) + ',' + f(b)
+    + 'H' + f(x0 + eB + rr)
+    + 'Q' + f(x0 + eB) + ',' + f(b) + ' ' + f(x0 + eB) + ',' + f(b - rr)
+    + 'C' + f(x0 + eB) + ',' + f(b - rr - d2 * 0.55) + ' ' + f(x0 + eM) + ',' + f(m + d2 * 0.45) + ' ' + f(x0 + eM) + ',' + f(m)
+    + 'C' + f(x0 + eM) + ',' + f(m - d1 * 0.45) + ' ' + f(x0 + eA) + ',' + f(a + rr + d1 * 0.55) + ' ' + f(x0 + eA) + ',' + f(a + rr)
+    + 'Q' + f(x0 + eA) + ',' + f(a) + ' ' + f(x0 + eA + rr) + ',' + f(a) + 'Z';
+}
+
 const NS = 'http://www.w3.org/2000/svg';
+const PAD = 2;   // la pillola sta 2 px dentro la voce (come nel mockup v5)
+/** Indicatore liquido: orizzontale nella barra in basso (<700 px), verticale nella barra laterale (>=700 px).
+ *  L'orientamento si legge dalla disposizione delle voci (nessuna soglia duplicata in JS). */
 export class Liquid {
   constructor(nav, items) {
     this.nav = nav; this.items = items;
@@ -71,33 +99,57 @@ export class Liquid {
     this.path = document.createElementNS(NS, 'path'); this.path.setAttribute('fill', 'url(#liquidGrad)');
     this.svg.append(defs, this.path);
     nav.prepend(this.svg);
-    this.index = -1; this.color = null; this.raf = 0;
+    this.index = -1; this.color = null; this.raf = 0; this.hidden = false;
     this.reduce = globalThis.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-    addEventListener('resize', () => this.draw(this.rect(this.index), this.rect(this.index), 1, this.color, this.color));
+    addEventListener('resize', () => { if (this.index >= 0 && !this.hidden) { cancelAnimationFrame(this.raf); this.draw(this.rect(this.index), this.rect(this.index), 1, this.color, this.color); this.nav.dataset.liquid = 'idle'; } });
   }
+  vertical() {
+    if (this.items.length < 2) return false;
+    const a = this.items[0].getBoundingClientRect(), b = this.items[1].getBoundingClientRect();
+    return Math.abs(b.top - a.top) > Math.abs(b.left - a.left);
+  }
+  /** [inizio, fine] lungo l'asse della barra + estensione trasversale [c0, c1], relativi al contenitore. */
   rect(i) {
     const n = this.nav.getBoundingClientRect(), r = this.items[Math.max(0, i)].getBoundingClientRect();
-    return [r.left - n.left, r.right - n.left, n.height];
+    return this.vertical()
+      ? [r.top - n.top + PAD, r.bottom - n.top - PAD, r.left - n.left + PAD, r.right - n.left - PAD, true]
+      : [r.left - n.left + PAD, r.right - n.left - PAD, r.top - n.top + PAD, r.bottom - n.top - PAD, false];
   }
   draw(from, to, p, c0, c1) {
-    const H = to[2], R = Math.min(28, (H - 16) / 2), cy = H / 2, W = to[1] - to[0];
-    this.svg.setAttribute('viewBox', '0 0 ' + this.nav.clientWidth + ' ' + H);
-    const { tail, head } = from[0] === to[0] ? { tail: to[0], head: to[1] } : edgesAt(p, from, to);
-    this.path.setAttribute('d', liquidPath(tail, head, cy, R, W));
-    this.grad.setAttribute('x1', String(tail)); this.grad.setAttribute('x2', String(head === tail ? tail + 1 : head));
+    const vert = to[4];
+    this.svg.setAttribute('viewBox', '0 0 ' + this.nav.clientWidth + ' ' + this.nav.clientHeight);
+    const W = to[1] - to[0];
+    const { tail, head } = from[0] === to[0] && from[4] === vert ? { tail: to[0], head: to[1] } : edgesAt(p, from, to);
+    if (vert) {
+      this.path.setAttribute('d', liquidPathV(tail, head, to[2], to[3], 26, W));
+      this.grad.setAttribute('x1', '0'); this.grad.setAttribute('x2', '0');
+      this.grad.setAttribute('y1', String(tail)); this.grad.setAttribute('y2', String(head === tail ? tail + 1 : head));
+    } else {
+      const cy = (to[2] + to[3]) / 2, R = (to[3] - to[2]) / 2;
+      this.path.setAttribute('d', liquidPath(tail, head, cy, Math.min(R, 30), W));
+      this.grad.setAttribute('y1', '0'); this.grad.setAttribute('y2', '0');
+      this.grad.setAttribute('x1', String(tail)); this.grad.setAttribute('x2', String(head === tail ? tail + 1 : head));
+    }
+    this.nav.dataset.axis = vert ? 'y' : 'x';
     this.s0.setAttribute('stop-color', mix(c0, c1, clamp(p * 1.25 - 0.25)));
     this.s1.setAttribute('stop-color', mix(c0, c1, clamp(p * 2.2)));
   }
+  /** v5: nessuna voce attiva (Impostazioni): la pillola sparisce, la nav resta neutra. */
+  hide() {
+    cancelAnimationFrame(this.raf);
+    this.hidden = true; this.svg.style.opacity = '0';
+    this.nav.dataset.active = '-1'; delete this.nav.dataset.color; this.nav.dataset.liquid = 'idle';
+  }
   /** Porta la pillola sulla voce i con il colore dato. */
   go(i, color) {
-    if (i === this.index && color === this.color) return;
-    const first = this.index < 0;
-    const from = this.rect(first ? i : this.index), to = this.rect(i);
-    const c0 = this.color || color;
-    this.index = i; this.color = color;
+    if (i === this.index && color === this.color && !this.hidden) return;
+    const jump = this.index < 0 || this.hidden;
+    const from = this.rect(jump ? i : this.index), to = this.rect(i);
+    const c0 = jump ? color : (this.color || color);
+    this.index = i; this.color = color; this.hidden = false; this.svg.style.opacity = '1';
     this.nav.dataset.color = color; this.nav.dataset.active = String(i);
     cancelAnimationFrame(this.raf);
-    if (first || this.reduce.matches || !this.nav.getClientRects().length) { this.draw(to, to, 1, color, color); this.nav.dataset.liquid = 'idle'; return; }
+    if (jump || this.reduce.matches || !this.nav.getClientRects().length) { this.draw(to, to, 1, color, color); this.nav.dataset.liquid = 'idle'; return; }
     const t0 = performance.now();
     this.nav.dataset.liquid = 'moving';
     const tick = now => {

@@ -27,6 +27,7 @@ export async function openStore(idb = globalThis.indexedDB) {
     getList: id => req(tx('lists').get(id)),
     putList: list => req(tx('lists', 'readwrite').put(list)),
     deleteList: id => req(tx('lists', 'readwrite').delete(id)),
+    clearAll: async () => { await req(tx('lists', 'readwrite').clear()); await req(tx('meta', 'readwrite').clear()); },
     close: () => db.close(),
   };
 }
