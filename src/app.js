@@ -1,5 +1,5 @@
-// Liste Privacy v5 · organizzatore di famiglia. UI + orchestrazione.
-// Struttura fissa: intestazione (scudo · titolo · ＋ · ⚙) + contenuto adattivo + navigazione a 5 voci (in basso o laterale).
+// Liste Privacy v6 · organizzatore di famiglia. UI + orchestrazione.
+// Struttura fissa: intestazione (icona della sezione · titolo · ＋ · impostazioni) + contenuto adattivo + navigazione a 5 voci (in basso o laterale).
 // Nessun innerHTML con dati utente (solo textContent) -> niente XSS da liste condivise.
 // Ogni lista (Spesa, Compiti, Premi, To-do, ...) e lo "spazio famiglia" (membri, calendario, spese, routine)
 // sono stanze cifrate end-to-end: stessi record LWW, stesso sync a delta cifrati, stessa condivisione con #key=.
@@ -11,13 +11,14 @@ import {
 import { mergeStates, Clock, opSet, opDone, opDelete, opMeta, newItemId, visibleItems, getTitle, getField } from './merge.js';
 import { openStore, newListRecord } from './store.js';
 import { syncOnce, recordVersion } from './sync.js';
-import { h, icon, starIcon } from './dom.js';
+import { h } from './dom.js';
+import { icon, starIcon, iconName, SECTION_ICONS } from './icons.js';
 import { Liquid, MOTION } from './liquid.js';
 import {
   SCREEN_COLORS, KINDS, FAMILY_KIND, PALETTE, EXPENSE_CATS, catColor, personColor, initial,
   ymd, hhmm, parseYmd, addDays, daysBetween, cap, longDate, shortDay, relDays, monthGrid, MONTHS, WEEKDAYS,
   formatEuro, parseEuro, checkAmount, whoShown, ADD_TYPES, defaultAddType, buildAdd, timerBanner, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
-  NAV_SCREENS, routineProgress, buildExport, parseExport, importMessage,
+  NAV_SCREENS, routineProgress, buildExport, parseExport, importMessage, routineHistory, routineLast, whenLabel, shortDate,
 } from './family.js';
 
 const $ = sel => document.querySelector(sel);
@@ -33,11 +34,11 @@ let demoLoaded = false;
 
 // stato UI (solo in memoria)
 let screen = 'oggi';          // oggi | liste | calendario | routine | spese | impostazioni
-let prevScreen = 'oggi';      // dove torna ⚙ quando si chiude Impostazioni
+let prevScreen = 'oggi';      // dove torna l'ingranaggio quando si chiude Impostazioni
 let setView = '';             // Impostazioni: '' | 'share' | 'persone' | 'dispositivi'
 let shareRoom = null;         // stanza con link e chiave visibili (Impostazioni › Link e chiave)
 let routineEdit = false;
-let meteo = false;            // v5: meteo facoltativo, spento di default (nessuna chiamata di rete)
+let routineHist = null;       // v6: routine con il pannello storico aperto
 let deviceId = '';
 let currentId = null;         // lista aperta in "Liste" (null = griglia)
 let shareOpen = false;
@@ -235,7 +236,7 @@ function showJoin() {
 }
 
 function go(s, id) {
-  if (s !== screen) { formOpen = ''; formError = ''; if (s === 'impostazioni') { prevScreen = screen; setView = ''; shareRoom = null; } }
+  if (s !== screen) { formOpen = ''; formError = ''; routineHist = null; if (s === 'impostazioni') { prevScreen = screen; setView = ''; shareRoom = null; } }
   screen = s;
   if (id !== undefined) { currentId = id; shareOpen = false; premiEdit = false; }
   render();
@@ -257,7 +258,9 @@ async function loadDemo() {
     ...d.members.map(m => setRec('m_' + nextId(), { text: m.name, color: m.color, kind: m.kind })),
     ...d.events.map(e => setRec('e_' + nextId(), { text: e.text, date: e.date, time: e.time, who: e.who, note: e.note || '' })),
     ...d.expenses.map(e => setRec('x_' + nextId(), { text: e.text, amount: e.amount, cat: e.cat, who: e.who, date: e.date })),
-    ...d.routines.map(r => setRec('r_' + nextId(), { text: r.text, time: r.time, who: r.who, kind: r.kind, mins: r.mins || 0, icon: r.icon || '', note: r.note || '', date: r.date || '' })),
+    ...d.routines.flatMap(r => { const rid = 'r_' + nextId();
+      return [setRec(rid, { text: r.text, time: r.time, who: r.who, kind: r.kind, mins: r.mins || 0, icon: r.icon || '', note: r.note || '', date: r.date || '', gap: r.gap || 0 }),
+        ...(r.history || []).map(x => setRec('h_' + nextId(), { rid, ts: x.ts, by: x.by || '', del: false }))]; }),
   ]);
   demoLoaded = true; await store.setMeta('demoLoaded', true);
   go('oggi', null);
@@ -423,7 +426,7 @@ function renderListe() {
   for (const l of ul) {
     const k = listKind(l); const K = KINDS[k] || KINDS.lista;
     grid.append(h('button', { class: 'ltile', type: 'button', 'data-id': l.id, 'data-kind': k, style: { background: K.tile }, onclick: () => openList(l.id) },
-      h('span', { class: 'ti', 'aria-hidden': 'true' }, K.icon),
+      h('span', { class: 'ti', 'aria-hidden': 'true' }, icon(K.icon, { size: 30, color: '#3E3650' })),
       h('span', { class: 'go', 'aria-hidden': 'true' }, icon('next', { size: 16, width: 3, color: '#3E3650' })),
       h('span', { class: 'tn' }, listLabel(l)),
       h('span', { class: 'tc' }, tileCount(l)),
@@ -519,7 +522,7 @@ function renderPremi(l) {
   const missions = pv.missions.filter(m => !kid || m.who === kid.name);
   missions.forEach((m, i) => {
     ul.append(h('li', { class: 'item kit' + (m.done ? ' done' : ''), 'data-id': m.id },
-      h('div', { class: 'kic', style: { background: KIC[i % KIC.length] }, 'aria-hidden': 'true' }, m.icon || '⭐'),
+      h('div', { class: 'kic', style: { background: KIC[i % KIC.length] }, 'aria-hidden': 'true' }, icon(iconName(m.icon, 'star'), { size: 24, color: '#3E3650' })),
       h('div', { class: 'txt' }, h('span', { class: 'nm' }, m.text), h('div', { class: 'q' }, m.done ? 'Fatto!' : m.note)),
       h('div', { class: 'rt' },
         premiEdit
@@ -583,7 +586,9 @@ function renderCalendario() {
 
   const sd = parseYmd(calSel);
   const ag = h('section', { class: 'ag', id: 'agenda' });
-  ag.append(h('div', { class: 'agd' }, (calSel === today ? 'OGGI · ' + WEEKDAYS[sd.getDay()].toUpperCase() + ' ' + sd.getDate() : longDate(sd))));
+  // v6: il giorno toccato ha subito la sua azione (stessa finestra «Aggiungi», tipo Evento, giorno già scelto)
+  ag.append(h('div', { class: 'agh' }, h('div', { class: 'agd', id: 'agDay' }, (calSel === today ? 'OGGI · ' + WEEKDAYS[sd.getDay()].toUpperCase() + ' ' + sd.getDate() : longDate(sd))),
+    h('button', { id: 'calNewEv', class: 'evbtn', type: 'button', 'data-date': calSel, onclick: e => openAdd('evento', e.currentTarget, { date: calSel, who: calWho }) }, icon('cal', { size: 18 }), 'Nuovo evento · ' + shortDate(calSel))));
   const dayEv = byDate.get(calSel) || [];
   if (!dayEv.length) ag.append(h('div', { class: 'hint agempty' }, 'Nessun evento in questo giorno.'));
   for (const e of dayEv) ag.append(agendaItem(e, fam.members, true));
@@ -635,9 +640,19 @@ function renderSpese() {
 
 // ---- Routine -----------------------------------------------------------------------
 
+/** v6: segna una routine come fatta oggi e registra l'esecuzione nello storico (togliere la spunta non cancella lo storico). */
+function markRoutine(r, done) {
+  const ops = [setRec(r.id, { date: done ? ymd(now()) : '' })];
+  if (done) ops.push(setRec('h_' + nextId(), { rid: r.id, ts: Date.now(), by: r.who || '', del: false }));
+  famMutate(...ops);
+}
+function routineIcon(r) { return iconName(r.icon, r.kind === 'timer' ? 'timer' : 'bell'); }
+
 function renderRoutine() {
   const t = now();
   const fam = family();
+  if (routineHist && !fam.routines.some(r => r.id === routineHist)) routineHist = null;
+  if (routineHist) return renderStorico(fam.routines.find(r => r.id === routineHist), fam);
   const pr = routineProgress(fam.routines, t);
   const wrap = h('div', { class: 'screen s-routine' });
   wrap.append(h('section', { class: 'sum' },
@@ -650,27 +665,60 @@ function renderRoutine() {
     const done = routineDone(r, t);
     const c = personColor(r.who, fam.members);
     const running = !!timers.get(r.id)?.end;
+    const last = routineLast(routineHistory(fam.history, r.id), r.gap, t);
     ul.append(h('li', { class: 'ri' + (done ? ' done' : ''), 'data-id': r.id, 'data-who': r.who || '', style: { '--pc': c.ring, '--bg': c.tint, '--bd': c.bd } },
-      h('div', { class: 'e', 'aria-hidden': 'true' }, r.icon || (r.kind === 'timer' ? '⏱️' : '🔔')),
-      h('div', { class: 'mid' }, h('span', { class: 'nm' }, r.text + (r.kind === 'timer' ? ' · ' + r.mins + ' min' : '')),
-        h('div', { class: 'q num' }, [r.day && r.day !== ymd(t) ? shortDay(r.day) : '', r.time, r.kind === 'timer' ? 'timer ' + r.mins + ' min' : (done ? 'Fatto oggi!' : r.note || '')].filter(Boolean).join(' · ') || 'promemoria',
-          r.kind === 'timer' && timers.has(r.id) ? [' · ', h('span', { 'data-timer': r.id }, timerLeft(r))] : null),
-        r.who ? whoPill(r.who, fam.members) : null),
-      routineEdit ? h('button', { class: 'del', 'aria-label': 'Elimina ' + r.text, onclick: () => famMutate(setRec(r.id, { del: true })) }, icon('x', { size: 16, width: 2.4 })) : null,
+      h('button', { class: 'rmain', type: 'button', title: 'Apri lo storico', 'data-hist': r.id, onclick: () => { routineHist = r.id; render(); app.scrollTop = 0; } },
+        h('span', { class: 'e', 'aria-hidden': 'true' }, icon(routineIcon(r), { size: 24, color: '#3E3650' })),
+        h('span', { class: 'mid' }, h('span', { class: 'nm' }, r.text + (r.kind === 'timer' ? ' · ' + r.mins + ' min' : '')),
+          h('span', { class: 'q num' }, [r.day && r.day !== ymd(t) ? shortDay(r.day) : '', r.time, r.kind === 'timer' ? 'timer ' + r.mins + ' min' : (done ? 'Fatto oggi!' : r.note || '')].filter(Boolean).join(' · ') || 'promemoria',
+            r.kind === 'timer' && timers.has(r.id) ? [' · ', h('span', { 'data-timer': r.id }, timerLeft(r))] : null),
+          last ? h('span', { class: 'lh num' }, h('span', { class: 'last' }, last.last)) : null,
+          last && last.next ? h('span', { class: 'nx num' + (last.ready ? ' ok' : '') }, icon('clock', { size: 14 }), last.next) : null,
+          r.who ? whoPill(r.who, fam.members) : null)),
+      routineEdit ? h('button', { class: 'del', 'aria-label': 'Elimina ' + r.text, onclick: () => famMutate(setRec(r.id, { del: true })) }, icon('x', { size: 16 })) : null,
       r.kind === 'timer'
         ? h('button', { class: 'kcb play', 'aria-label': running ? 'Pausa' : 'Avvia timer', onclick: () => toggleTimer(r) }, icon(running ? 'pause' : 'play', { size: 20, color: '#6B4E00' }))
-        : h('button', { class: 'kcb' + (done ? ' on' : ''), 'aria-pressed': String(done), 'aria-label': 'Fatto oggi: ' + r.text, onclick: () => famMutate(setRec(r.id, { date: done ? '' : ymd(now()) })) },
-          done ? icon('check', { size: 22, width: 3.2, color: '#1F5A3A' }) : null)));
+        : h('button', { class: 'kcb' + (done ? ' on' : ''), 'aria-pressed': String(done), 'aria-label': 'Fatto oggi: ' + r.text, onclick: () => markRoutine(r, !done) },
+          done ? icon('check', { size: 22, color: '#1F5A3A' }) : null)));
   }
   if (!fam.routines.length) ul.append(h('li', { class: 'hint' }, 'Nessuna routine. Tocca ＋ in alto per un promemoria o un timer.'));
   wrap.append(ul);
   return wrap;
 }
 
-// ---- Impostazioni (zona tecnica, da ⚙) --------------------------------------------
+/** v6: pannello storico di una routine (dal più recente), con cancellazione delle voci sbagliate. */
+function renderStorico(r, fam) {
+  const t = now();
+  const entries = routineHistory(fam.history, r.id);
+  const last = routineLast(entries, r.gap, t);
+  const c = personColor(r.who, fam.members);
+  const wrap = h('div', { class: 'screen s-routine hist' });
+  wrap.append(crumb('histBack', 'Tutte le routine', () => { routineHist = null; render(); }));
+  wrap.append(h('section', { class: 'hhead', id: 'histHead', 'data-id': r.id, style: { '--pc': c.ring, '--bg': c.tint, '--bd': c.bd } },
+    h('span', { class: 'e', 'aria-hidden': 'true' }, icon(routineIcon(r), { size: 26, color: '#3E3650' })),
+    h('div', { class: 'mid' }, h('h2', { class: 'nm', id: 'histTitle' }, r.text),
+      h('div', { class: 'q num' }, [r.who, r.time, r.gap ? 'intervallo minimo ' + r.gap + ' h' : ''].filter(Boolean).join(' · ') || 'routine'),
+      last ? h('div', { class: 'lh num', id: 'histLast' }, last.last) : h('div', { class: 'lh', id: 'histLast' }, 'Mai registrata'),
+      last && last.next ? h('div', { class: 'nx num' + (last.ready ? ' ok' : ''), id: 'histNext' }, icon('clock', { size: 14 }), last.next) : null)));
+  wrap.append(h('div', { class: 'ksec' }, h('h2', {}, 'Storico'), h('span', { class: 'hcount num' }, entries.length + (entries.length === 1 ? ' volta' : ' volte'))));
+  const ul = h('ul', { id: 'histList', class: 'grp hlist' });
+  for (const x of entries) {
+    const d = new Date(x.ts);
+    ul.append(h('li', { class: 'it hrow', 'data-id': x.id, 'data-ts': String(x.ts) },
+      h('span', { class: 'hi', 'aria-hidden': 'true' }, icon('history', { size: 20, color: '#8A2E50' })),
+      h('div', { class: 'txt' }, h('span', { class: 'nm num' }, cap(whenLabel(x.ts, t))), h('div', { class: 'q' }, [shortDate(ymd(d)) + ' ' + d.getFullYear(), x.by].filter(Boolean).join(' · '))),
+      x.by ? avatar(x.by, fam.members) : null,
+      h('button', { class: 'del', 'aria-label': 'Elimina la voce del ' + whenLabel(x.ts, t), onclick: () => famMutate(setRec(x.id, { del: true })) }, icon('trash', { size: 18 }))));
+  }
+  if (!entries.length) ul.append(h('li', { class: 'hint' }, 'Ancora nessuna esecuzione. Segna la routine come fatta per registrarla qui.'));
+  wrap.append(ul);
+  return wrap;
+}
 
-const setRow = ({ id, emoji, bg, title, sub, right, onclick, tag }) => h(onclick ? 'button' : 'div', { id, class: 'sr', ...(onclick ? { type: 'button', onclick } : {}), ...(tag || {}) },
-  h('span', { class: 'si', style: { background: bg }, 'aria-hidden': 'true' }, emoji),
+// ---- Impostazioni (zona tecnica, dall'ingranaggio) --------------------------------------------
+
+const setRow = ({ id, ic, bg, fg = '#3E3650', title, sub, right, onclick, tag }) => h(onclick ? 'button' : 'div', { id, class: 'sr', ...(onclick ? { type: 'button', onclick } : {}), ...(tag || {}) },
+  h('span', { class: 'si', style: { background: bg }, 'aria-hidden': 'true' }, icon(ic, { size: 20, color: fg })),
   h('span', { class: 'mid' }, h('span', { class: 'tx' }, title), sub ? h('span', { class: 'sb' }, sub) : null), right || null,
   onclick ? icon('next', { size: 20, width: 2.4, color: '#8A8296', cls: 'chev' }) : null);
 const setGroup = (label, ...rows) => h('section', { class: 'sg' }, h('h2', { class: 'sl' }, label), h('div', { class: 'grp sgrp' }, rows));
@@ -688,21 +736,18 @@ function renderImpostazioni() {
   const sav = h('span', { class: 'sav' }, fam.members.slice(0, 5).map(m => avatar(m.name, fam.members, 'a')));
   wrap.append(
     setGroup('PRIVACY E CONDIVISIONE',
-      setRow({ id: 'rowLocal', emoji: '🔒', bg: '#E4DDF8', title: stTitle, sub: stSub, right: statusChip() }),
-      setRow({ id: 'rowShare', emoji: '🔗', bg: '#C9EFE0', title: 'Link e chiave di condivisione', sub: 'La chiave non lascia mai il dispositivo', onclick: () => { setView = 'share'; render(); app.scrollTop = 0; } })),
+      setRow({ id: 'rowLocal', ic: 'lock', bg: '#E4DDF8', fg: '#4A3C86', title: stTitle, sub: stSub, right: statusChip() }),
+      setRow({ id: 'rowShare', ic: 'link', bg: '#C9EFE0', fg: '#13664A', title: 'Link e chiave di condivisione', sub: 'La chiave non lascia mai il dispositivo', onclick: () => { setView = 'share'; render(); app.scrollTop = 0; } })),
     setGroup('FAMIGLIA E DISPOSITIVI',
-      setRow({ id: 'rowPeople', emoji: '👨‍👩‍👧‍👦', bg: '#FDEBE3', title: 'Persone', sub: fam.members.length ? null : 'Nessuna persona', right: sav, onclick: () => { setView = 'persone'; render(); app.scrollTop = 0; } }),
-      setRow({ id: 'rowDevices', emoji: '📱', bg: '#E6F0FB', title: 'Dispositivi', sub: 'Questo dispositivo · ' + (relayUrl ? 'sync cifrata' : '1 collegato'), onclick: () => { setView = 'dispositivi'; render(); app.scrollTop = 0; } })),
+      setRow({ id: 'rowPeople', ic: 'users', bg: '#FDEBE3', fg: '#8A3F24', title: 'Persone', sub: fam.members.length ? null : 'Nessuna persona', right: sav, onclick: () => { setView = 'persone'; render(); app.scrollTop = 0; } }),
+      setRow({ id: 'rowDevices', ic: 'phone', bg: '#E6F0FB', fg: '#2B5585', title: 'Dispositivi', sub: 'Questo dispositivo · ' + (relayUrl ? 'sync cifrata' : '1 collegato'), onclick: () => { setView = 'dispositivi'; render(); app.scrollTop = 0; } })),
     h('section', { class: 'sg' }, h('h2', { class: 'sl' }, 'DATI'), h('div', { class: 'grp sgrp' },
       h('div', { class: 'sbtns' },
-        h('button', { id: 'exportBtn', type: 'button', onclick: exportData }, h('span', { 'aria-hidden': 'true' }, '⬆️'), 'Esporta'),
-        h('button', { id: 'importBtn', type: 'button', onclick: () => $('#importFile').click() }, h('span', { 'aria-hidden': 'true' }, '⬇️'), 'Importa')),
+        h('button', { id: 'exportBtn', type: 'button', onclick: exportData }, icon('upload', { size: 20 }), 'Esporta'),
+        h('button', { id: 'importBtn', type: 'button', onclick: () => $('#importFile').click() }, icon('download', { size: 20 }), 'Importa')),
       notice && setView === '' ? h('p', { id: 'dataMsg', class: 'hint dmsg', role: 'status' }, notice) : null,
       h('button', { id: 'demoBtn', class: 'linkbtn demo', type: 'button', disabled: demoDone(), onclick: () => loadDemo() }, demoDone() ? 'Dati demo già caricati' : 'Carica dati demo (famiglia inventata)'))),
-    setGroup('OPZIONALE',
-      setRow({ id: 'rowMeteo', emoji: '☁️', bg: '#FFF3C4', title: 'Meteo', sub: meteo ? 'Acceso · per ora nessuna richiesta di rete' : 'Spento · usa internet se acceso',
-        right: h('button', { id: 'meteoToggle', class: 'sw2' + (meteo ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(meteo), 'aria-label': 'Meteo', onclick: () => { meteo = !meteo; render(); track(store.setMeta('meteo', meteo)); $('#meteoToggle')?.focus(); } }) })),
-    h('button', { id: 'wipeBtn', class: 'danger', type: 'button', onclick: wipeAll }, h('span', { 'aria-hidden': 'true' }, '🗑️'), 'Rimuovi i dati da questo telefono'));
+    h('button', { id: 'wipeBtn', class: 'danger', type: 'button', onclick: wipeAll }, icon('trash', { size: 20 }), 'Rimuovi i dati da questo telefono'));
   return wrap;
 }
 
@@ -718,12 +763,12 @@ function renderShare(wrap) {
   for (const l of rooms) {
     const fam = isFamily(l);
     const title = fam ? 'Famiglia' : listLabel(l);
-    const K = fam ? { icon: '👨‍👩‍👧‍👦', tile: '#FDEBE3' } : (KINDS[listKind(l)] || KINDS.lista);
+    const K = fam ? { icon: 'users', tile: '#FDEBE3' } : (KINDS[listKind(l)] || KINDS.lista);
     const token = shareToken(l);
     const link = buildShareLink(location.origin + location.pathname, token);
     const open = shareRoom === l.id;
     const card = h('div', { class: 'card shcard', 'data-id': l.id, 'data-title': title },
-      h('div', { class: 'shr' }, h('span', { class: 'si', style: { background: K.tile }, 'aria-hidden': 'true' }, K.icon),
+      h('div', { class: 'shr' }, h('span', { class: 'si', style: { background: K.tile }, 'aria-hidden': 'true' }, icon(K.icon, { size: 20, color: '#3E3650' })),
         h('span', { class: 'mid' }, h('span', { class: 'tx' }, title), h('span', { class: 'sb' }, fam ? 'Membri, calendario, spese e routine' : l.kind === 'passphrase' ? 'Con passphrase: il link ha solo il salt' : 'Link con chiave casuale a 256 bit')),
         h('button', { class: 'shcopy', type: 'button', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(link); b.textContent = 'Copiato!'; } catch { shareRoom = l.id; render(); } } }, 'Copia link')),
       h('div', { class: 'shrow' },
@@ -763,17 +808,17 @@ function renderDispositivi(wrap) {
   const [, stTitle, stSub] = STATUS[syncState];
   wrap.append(crumb('setBack', 'Impostazioni', () => { setView = ''; render(); }));
   wrap.append(setGroup('DISPOSITIVI',
-    setRow({ id: 'rowThis', emoji: '📱', bg: '#E6F0FB', title: 'Questo dispositivo', sub: 'ID locale ' + deviceId + ' · dati in IndexedDB' }),
-    setRow({ id: 'rowSync', emoji: '🔒', bg: '#E4DDF8', title: stTitle, sub: stSub, right: statusChip() })));
+    setRow({ id: 'rowThis', ic: 'phone', bg: '#E6F0FB', fg: '#2B5585', title: 'Questo dispositivo', sub: 'ID locale ' + deviceId + ' · dati in IndexedDB' }),
+    setRow({ id: 'rowSync', ic: 'lock', bg: '#E4DDF8', fg: '#4A3C86', title: stTitle, sub: stSub, right: statusChip() })));
   wrap.append(setGroup('SERVER DI SYNC',
-    setRow({ id: 'rowRelay', emoji: '🛰️', bg: '#C9EFE0', title: 'Relay', sub: relayUrl ? relayUrl : 'Nessuno · solo locale',
+    setRow({ id: 'rowRelay', ic: 'server', bg: '#C9EFE0', fg: '#13664A', title: 'Relay', sub: relayUrl ? relayUrl : 'Nessuno · solo locale',
       right: h('button', { id: 'relayBtn', class: 'soft small2', type: 'button', onclick: () => { $('#relayInput').value = relayUrl; $('#settings').showModal(); } }, 'Modifica') })));
   wrap.append(h('p', { class: 'hint pad' }, 'Gli altri dispositivi si collegano aprendo il link della famiglia o di una lista (Link e chiave di condivisione).'));
   return wrap;
 }
 
 async function exportData() {
-  const data = buildExport([...lists.values()], { familyId, meteo });
+  const data = buildExport([...lists.values()], { familyId });
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   const a = h('a', { href: url, download: 'liste-privacy-' + ymd(now()) + '.json' });
   document.body.append(a); a.click(); a.remove();
@@ -794,7 +839,6 @@ async function importText(text) {
     n++;
   }
   if (!familyRoom() && parsed.meta.familyId && lists.has(parsed.meta.familyId)) { familyId = parsed.meta.familyId; await store.setMeta('familyId', familyId); }
-  if (typeof parsed.meta.meteo === 'boolean') { meteo = parsed.meta.meteo; await store.setMeta('meteo', meteo); }
   notice = importMessage(n, skipped);
   render(); scheduleSync(200);
   return n;
@@ -804,7 +848,7 @@ async function wipeAll() {
   await store.clearAll();
   await store.setMeta('device', deviceId);
   lists.clear(); keyCache.clear(); timers.clear(); progPrev.clear();
-  familyId = null; demoLoaded = false; meteo = false; relayUrl = defaultRelay; currentId = null; notice = '';
+  familyId = null; demoLoaded = false; routineHist = null; relayUrl = defaultRelay; currentId = null; notice = '';
   setStatus(relayUrl ? 'ok' : 'local');
   go('oggi', null);
 }
@@ -823,7 +867,7 @@ function openAdd(type, originEl, preset = {}) {
   const vpremi = preset.premi || (cur && listKind(cur) === 'premi' ? cur.id : ul.find(l => listKind(l) === 'premi')?.id) || '';
   const reopen = !!add && !$('#sheet').hidden;
   add = { type, mode: preset.mode || 'item', error: '', origin: originEl?.getBoundingClientRect?.() || (reopen ? add.origin : null),
-    v: { timer: !!preset.timer, mins: '30', kind: 'lista', pass: '', join: preset.join || '', joinPass: '', name: '', qty: '', list: vlist, premi: vpremi, date: preset.date || ymd(now()), time: '', amount: '', cat: EXPENSE_CATS[0].id, stars: '1', color: null, role: 'adulto', who: preset.who || '' } };
+    v: { timer: !!preset.timer, mins: '30', kind: 'lista', pass: '', join: preset.join || '', joinPass: '', name: '', qty: '', list: vlist, premi: vpremi, date: preset.date || ymd(now()), time: '', gap: '', amount: '', cat: EXPENSE_CATS[0].id, stars: '1', color: null, role: 'adulto', who: preset.who || '' } };
   const root = $('#sheet');
   if (reopen) { renderAdd(); return; }
   root.replaceChildren();
@@ -902,17 +946,17 @@ function renderAdd() {
   const tileMode = t === 'voce' && add.mode !== 'item';          // nuova lista / unisciti: nessuna tessera selezionata
   const types = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Cosa vuoi aggiungere?' }, ADD_TYPES.map(ty =>
     h('button', { type: 'button', class: 'ty' + (ty.id === t && !tileMode ? ' on' : ''), role: 'radio', 'aria-checked': String(ty.id === t && !tileMode), 'data-type': ty.id,
-      onclick: () => { add.type = ty.id; add.mode = 'item'; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, ty.icon), ty.label)));
+      onclick: () => { add.type = ty.id; add.mode = 'item'; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, icon(ty.icon, { size: 24 })), ty.label)));
   const two = [];
   const mode = t === 'voce' ? add.mode : 'item';
   if (mode === 'newlist') {
-    two.push(addField('Tipo', addSelect('newKind', 'kind', Object.entries(KINDS).map(([k, v]) => [k, v.icon + ' ' + v.label]))),
+    two.push(addField('Tipo', addSelect('newKind', 'kind', Object.entries(KINDS).map(([k, v]) => [k, v.label]))),
       addField('Passphrase (facoltativa)', addInput('newPass', 'pass', { type: 'password', autocomplete: 'new-password' })));
   } else if (mode === 'join') {
     if (pendingJoin) two.push(addField('Passphrase', addInput('joinPass', 'joinPass', { type: 'password', autocomplete: 'current-password' })));
   } else if (t === 'voce') {
     two.push(addField('Quantità', addInput('addQty', 'qty', { type: 'text', maxlength: '80', placeholder: '1 confezione' })),
-      addField('Lista', addSelect('addList', 'list', listOpts(l => listKind(l) !== 'premi').map(l => [l.id, (KINDS[listKind(l)] || KINDS.lista).icon + ' ' + listLabel(l)]))));
+      addField('Lista', addSelect('addList', 'list', listOpts(l => listKind(l) !== 'premi').map(l => [l.id, listLabel(l)]))));
   } else if (t === 'evento' || t === 'promemoria') {
     const tm = t === 'promemoria' && add.v.timer;
     two.push(tm ? addField('Minuti', addInput('addMins', 'mins', { type: 'number', min: '1', max: '240', inputmode: 'numeric' })) : addField('Giorno', addInput('addDate', 'date', { type: 'date' })),
@@ -921,8 +965,8 @@ function renderAdd() {
     two.push(addField('Importo €', addInput('addAmount', 'amount', { type: 'text', inputmode: 'decimal', placeholder: '0,00' })),
       addField('Categoria', addSelect('addCat', 'cat', EXPENSE_CATS.map(c => [c.id, c.id]))));
   } else if (t === 'missione') {
-    two.push(addField('Stelline', addSelect('addStars', 'stars', [1, 2, 3, 4, 5].map(n => [String(n), '⭐'.repeat(n) + ' ' + n]))),
-      addField('Lista Premi', addSelect('addPremi', 'premi', listOpts(l => listKind(l) === 'premi').map(l => [l.id, '⭐ ' + listLabel(l)]))));
+    two.push(addField('Stelline', addSelect('addStars', 'stars', [1, 2, 3, 4, 5].map(n => [String(n), n + (n === 1 ? ' stellina' : ' stelline')]))),
+      addField('Lista Premi', addSelect('addPremi', 'premi', listOpts(l => listKind(l) === 'premi').map(l => [l.id, listLabel(l)]))));
   } else if (t === 'persona') {
     const used = new Set(fam.members.map(m => m.color));
     if (add.v.color == null) add.v.color = [...PALETTE.keys()].find(i => !used.has(i)) ?? 0;
@@ -949,8 +993,9 @@ function renderAdd() {
         : mode === 'join' ? addField('Link o chiave', addInput('joinInput', 'join', { type: 'text', placeholder: 'Incolla il link o la chiave', ...(pendingJoin ? { readonly: true } : {}) }))
         : addField('Nome', addInput('addName', 'name', { type: 'text', maxlength: t === 'persona' ? '40' : '120', placeholder: { voce: 'Latte', evento: 'Piscina', spesa: 'Spesa settimanale', missione: 'Rifare il letto', promemoria: add.v.timer ? 'Timer schermo' : 'Sciroppo', persona: 'Nonna' }[t] })),
       two.length ? h('div', { class: 'two' }, two) : null,
+      t === 'promemoria' && !add.v.timer ? addField('Intervallo minimo (ore) · facoltativo', addInput('addGap', 'gap', { type: 'number', min: '1', max: '72', inputmode: 'numeric', placeholder: 'es. 6' })) : null,
       t === 'promemoria' ? h('button', { type: 'button', id: 'addTimer', class: 'tg' + (add.v.timer ? ' on' : ''), role: 'switch', 'aria-checked': String(!!add.v.timer),
-        onclick: () => { add.v.timer = !add.v.timer; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, '⏱️'), h('span', { id: 'addTimerTxt' }, add.v.timer ? timerBanner(add.v.mins) : 'Rendilo un timer (durata in minuti)')) : null,
+        onclick: () => { add.v.timer = !add.v.timer; add.error = ''; renderAdd(); } }, icon('timer', { size: 22, cls: 'e' }), h('span', { id: 'addTimerTxt' }, add.v.timer ? timerBanner(add.v.mins) : 'Rendilo un timer (durata in minuti)')) : null,
       mode === 'newlist' ? h('p', { class: 'hint' }, 'Senza passphrase viene generata una chiave casuale a 256 bit.') : null,
       people,
       // v5: «Crea una nuova lista» e «Unisciti» raggiungibili da qualunque tipo (il ＋ è unico)
@@ -1013,6 +1058,10 @@ function updateNav() {
   document.querySelectorAll('#nav .nv').forEach((b, i) => { b.classList.toggle('on', i === idx); if (i === idx) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.documentElement.dataset.screen = screen;
   $('#title').textContent = TITLES[screen] || 'Oggi';
+  // v6: in alto a sinistra l'icona monoline della sezione attiva, sul suo colore pastello (stesso box 44x44 ovunque)
+  const si = SECTION_ICONS[screen] || SECTION_ICONS.oggi, logo = $('#logo');
+  if (logo.dataset.icon !== si.icon) { logo.replaceChildren(icon(si.icon, { size: 26, color: si.fg })); logo.dataset.icon = si.icon; }
+  logo.style.setProperty('background', si.bg); logo.dataset.section = screen;
   const set = screen === 'impostazioni';
   $('#setBtn').classList.toggle('on', set); $('#setBtn').setAttribute('aria-pressed', String(set));
   if (!liquid) return;
@@ -1022,7 +1071,7 @@ function updateNav() {
 let lastKey = '';
 const NO_RESTORE = new Set(['joinInput', 'joinPass']);
 function render() {
-  const key = screen + '|' + currentId + '|' + setView;
+  const key = screen + '|' + currentId + '|' + setView + '|' + routineHist;
   const focusId = document.activeElement?.id;
   const keep = new Map();
   if (key === lastKey) for (const el of app.querySelectorAll('input[id], select[id]')) if (!NO_RESTORE.has(el.id) && el.type !== 'checkbox') keep.set(el.id, el.value);
@@ -1060,7 +1109,7 @@ async function init() {
   if (typeof savedRelay === 'string') relayUrl = savedRelay;
   familyId = (await store.getMeta('familyId')) || null;
   demoLoaded = !!(await store.getMeta('demoLoaded'));
-  meteo = (await store.getMeta('meteo')) === true;          // spento di default
+  if ((await store.getMeta('meteo')) !== undefined) await store.delMeta('meteo');   // v6: Meteo rimosso (pulizia della preferenza v5)
   for (const l of await store.listLists()) {
     lists.set(l.id, l);
     for (const r of Object.values(l.state)) for (const c of Object.values(r.f)) clock.observe(c.t);
@@ -1075,10 +1124,14 @@ async function init() {
     if (file) await importText(await file.text());
   });
   const navItems = [...document.querySelectorAll('#nav .nv')];
+  // v6: icone da src/icons.js (barra: solo icone su telefono, etichetta accanto da 700 px; aria-label sempre)
+  navItems.forEach((b, i) => { const s = NAV_SCREENS[i]; b.setAttribute('aria-label', TITLES[s]); b.prepend(icon(SECTION_ICONS[s].icon, { size: 24 })); });
+  $('#addTop').replaceChildren(icon('plus', { size: 26, color: '#6B3320' }));
+  $('#setBtn').replaceChildren(icon('gear', { size: 24, color: '#4A3F6B' }));
   navItems.forEach((b, i) => b.addEventListener('click', () => {
     const s = NAV_SCREENS[i];
     if (s === 'liste') go('liste', null);       // «Liste» apre sempre la griglia
-    else go(s);
+    else { if (s === 'routine') routineHist = null; go(s); }
   }));
   $('#addTop').addEventListener('click', e => { const { type, preset } = addContext(); openAdd(type, e.currentTarget, preset); });
   $('#setBtn').addEventListener('click', () => (screen === 'impostazioni' ? go(prevScreen === 'impostazioni' ? 'oggi' : prevScreen) : go('impostazioni')));
@@ -1090,6 +1143,12 @@ async function init() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && add) closeAdd(); });
   setInterval(() => { if (!document.hidden) syncAll(); }, 15000);
   setInterval(() => {
+    // v6: un timer arrivato a zero conta come esecuzione nello storico
+    for (const [rid, tm] of timers) if (tm.end && Date.now() >= tm.end) {
+      timers.delete(rid);
+      const r = family().routines.find(x => x.id === rid);
+      if (r) famMutate(setRec('h_' + nextId(), { rid, ts: Date.now(), by: r.who || '', del: false })); else render();
+    }
     for (const el of document.querySelectorAll('[data-timer]')) {
       const r = family().routines.find(x => x.id === el.dataset.timer);
       if (r) el.textContent = timerLeft(r);

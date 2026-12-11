@@ -44,9 +44,9 @@ function mergeRecord(a, b) {
 }
 
 // Campi ammessi sul filo (tutto viaggia DENTRO i blob cifrati). Valori non validi => campo scartato o normalizzato.
-const STR_FIELDS = { text: 500, title: 500, note: 200, who: 40, icon: 16, kind: 16, date: 10, time: 5, cat: 24, goal: 80 };
+const STR_FIELDS = { text: 500, title: 500, note: 200, who: 40, icon: 16, kind: 16, date: 10, time: 5, cat: 24, goal: 80, rid: 64, by: 40 };   // v6: rid/by = storico routine
 const BOOL_FIELDS = ['done', 'del'];
-const NUM_FIELDS = { stars: [0, 999], amount: [-1e10, 1e10], color: [0, 15], target: [0, 999], mins: [0, 1440] };
+const NUM_FIELDS = { stars: [0, 999], amount: [-1e10, 1e10], color: [0, 15], target: [0, 999], mins: [0, 1440], ts: [0, 1e13], gap: [0, 72] };   // v6: ts (ms) dello storico, gap = intervallo minimo in ore
 
 export function sanitizeRecord(r) {
   if (!r || typeof r.id !== 'string' || !r.id || r.id.length > 64 || typeof r.f !== 'object' || !r.f) return null;

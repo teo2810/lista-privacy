@@ -18,12 +18,12 @@ test('importMessage: singolare/plurale e stanze scartate', () => {
   assert.match(importMessage(0, 3), /^Nessuna stanza valida nel file/);
 });
 
-test('parseExport conta le stanze scartate e conserva la preferenza Meteo', () => {
+test('parseExport conta le stanze scartate; v6: nessuna preferenza Meteo nell\'export', () => {
   const ok = { id: 'a'.repeat(32), secret: 'A'.repeat(43), kind: 'key', salt: null, title: 'X', state: {}, created: 1 };
   const ex = buildExport([ok], { meteo: true }, new Date(0));
-  assert.equal(ex.meta.meteo, true);
+  assert.equal('meteo' in ex.meta, false);
   const p = parseExport({ ...ex, lists: [...ex.lists, { id: 'zz' }, null] });
-  assert.equal(p.lists.length, 1); assert.equal(p.skipped, 2); assert.equal(p.meta.meteo, true);
+  assert.equal(p.lists.length, 1); assert.equal(p.skipped, 2); assert.equal(p.meta.meteo, undefined);
   assert.equal(parseExport({ format: EXPORT_FORMAT, lists: [] }).error !== undefined, true);
 });
 

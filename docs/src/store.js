@@ -23,6 +23,7 @@ export async function openStore(idb = globalThis.indexedDB) {
     db,
     getMeta: key => req(tx('meta').get(key)),
     setMeta: (key, value) => req(tx('meta', 'readwrite').put(value, key)),
+    delMeta: key => req(tx('meta', 'readwrite').delete(key)),
     listLists: () => req(tx('lists').getAll()),
     getList: id => req(tx('lists').get(id)),
     putList: list => req(tx('lists', 'readwrite').put(list)),

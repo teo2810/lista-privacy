@@ -41,7 +41,7 @@ test('demo v5: 6 liste e 5 routine (1 di 5 fatte), solo dati inventati', () => {
 
 test('esporta/importa: formato, validazione, stanze non valide scartate', () => {
   const ok = { id: 'a'.repeat(32), secret: 'A'.repeat(43), kind: 'key', salt: null, title: 'Spesa', listKind: 'spesa', state: { x: { id: 'x', f: {} } }, created: 1, cursor: 9, dirty: {} };
-  const ex = buildExport([ok, { id: 'zz', secret: 's', kind: 'key', state: {} }], { familyId: null, meteo: false }, new Date(0));
+  const ex = buildExport([ok, { id: 'zz', secret: 's', kind: 'key', state: {} }], { familyId: null }, new Date(0));
   assert.equal(ex.format, EXPORT_FORMAT); assert.equal(ex.lists.length, 2);
   assert.ok(!('cursor' in ex.lists[0]) && !('dirty' in ex.lists[0]), 'niente stato di sync nell\'export');
   const p = parseExport(JSON.parse(JSON.stringify(ex)));

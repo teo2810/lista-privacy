@@ -9,17 +9,17 @@ export const SCREEN_COLORS = {
   routine: '#F8D4E4',   // rosa
   spese: '#E3EFC4',     // lime
 };
-// v5: 5 voci dirette, nessun «Altro». Impostazioni non è una voce della barra (si apre da ⚙).
+// v5: 5 voci dirette, nessun «Altro». Impostazioni non è una voce della barra (si apre dall'ingranaggio).
 export const NAV_SCREENS = ['oggi', 'liste', 'calendario', 'routine', 'spese'];
 
 export const KINDS = {
-  spesa: { label: 'Spesa', dot: '#1E9A6E', unit: 'presi', icon: '🛒', tile: '#D3F1E3', open: 'da prendere' },
-  compiti: { label: 'Compiti', dot: '#E0A33A', unit: 'fatti', icon: '📚', tile: '#DCEAFB', open: 'da fare' },
-  premi: { label: 'Premi', dot: '#F2B63D', unit: 'fatte', icon: '⭐', tile: '#FFEFB8', open: 'da fare' },
-  todo: { label: 'To-do', dot: '#5B8FC7', unit: 'fatti', icon: '✅', tile: '#E6DEF8', open: 'da fare' },
-  regali: { label: 'Regali', dot: '#D9668F', unit: 'presi', icon: '🎁', tile: '#FADCE8', open: 'idee' },
-  gita: { label: 'Gita', dot: '#E89A78', unit: 'pronte', icon: '🏖️', tile: '#FFE0CF', open: 'da portare' },
-  lista: { label: 'Lista', dot: '#3FA3C2', unit: 'fatte', icon: '📝', tile: '#D3EDF7', open: 'da fare' },
+  spesa: { label: 'Spesa', dot: '#1E9A6E', unit: 'presi', icon: 'basket', tile: '#D3F1E3', open: 'da prendere' },
+  compiti: { label: 'Compiti', dot: '#E0A33A', unit: 'fatti', icon: 'book', tile: '#DCEAFB', open: 'da fare' },
+  premi: { label: 'Premi', dot: '#F2B63D', unit: 'fatte', icon: 'star', tile: '#FFEFB8', open: 'da fare' },
+  todo: { label: 'To-do', dot: '#5B8FC7', unit: 'fatti', icon: 'checkSquare', tile: '#E6DEF8', open: 'da fare' },
+  regali: { label: 'Regali', dot: '#D9668F', unit: 'presi', icon: 'gift', tile: '#FADCE8', open: 'idee' },
+  gita: { label: 'Gita', dot: '#E89A78', unit: 'pronte', icon: 'umbrella', tile: '#FFE0CF', open: 'da portare' },
+  lista: { label: 'Lista', dot: '#3FA3C2', unit: 'fatte', icon: 'note', tile: '#D3EDF7', open: 'da fare' },
 };
 export const FAMILY_KIND = 'famiglia';
 
@@ -149,9 +149,12 @@ export function familyView(states) {
     .sort((a, b) => (a.date + (a.time || '99') < b.date + (b.time || '99') ? -1 : 1));
   const expenses = all('x_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), amount: fv(r, 'amount', 0), cat: fv(r, 'cat') || 'Altro', who: fv(r, 'who'), date: fv(r, 'date') }))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  const routines = all('r_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), time: fv(r, 'time'), day: fv(r, 'day'), who: fv(r, 'who'), kind: fv(r, 'kind') || 'promemoria', mins: fv(r, 'mins', 0), date: fv(r, 'date'), icon: fv(r, 'icon'), note: fv(r, 'note') }))
+  const routines = all('r_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), time: fv(r, 'time'), day: fv(r, 'day'), who: fv(r, 'who'), kind: fv(r, 'kind') || 'promemoria', mins: fv(r, 'mins', 0), date: fv(r, 'date'), icon: fv(r, 'icon'), note: fv(r, 'note'), gap: fv(r, 'gap', 0) }))
     .sort((a, b) => ((a.time || '99') < (b.time || '99') ? -1 : 1));
-  return { members, events, expenses, routines };
+  // v6: storico delle routine (h_ = un'esecuzione: rid routine, ts in ms, by persona). Cancellato solo dal pannello storico.
+  const history = all('h_').filter(r => fv(r, 'rid') && Number(fv(r, 'ts', 0)) > 0).map(r => ({ id: r.id, rid: fv(r, 'rid'), ts: Number(fv(r, 'ts', 0)), by: fv(r, 'by') }))
+    .sort((a, b) => b.ts - a.ts);
+  return { members, events, expenses, routines, history };
 }
 
 export function premiView(state) {
@@ -190,6 +193,12 @@ export function demoData(today = new Date()) {
   if (ymd(xmas) < ymd(today)) xmas = new Date(today.getFullYear() + 1, 11, 25);
   const month = ymd(today).slice(0, 8);
   const day = n => month + p2(Math.max(1, Math.min(today.getDate(), n)));
+  // v6: storico demo relativo ad «adesso» (inventato): sciroppo ~2 h fa e ieri sera, zaino stamattina, denti ieri sera
+  const H = 3600000, tNow = today.getTime();
+  const at = (n, h, m) => { const x = addDays(today, n); x.setHours(h, m, 0, 0); return x.getTime(); };
+  const zaino = Math.min(at(0, 7, 25), tNow - 5 * 60000);
+  const siropPrev = Math.min(at(-1, 20, 5), tNow - 9 * H);
+  const denti = Math.min(at(-1, 20, 35), tNow - 8 * H);
   return {
     lists: [
       { kind: 'spesa', title: 'Spesa', items: [
@@ -202,12 +211,12 @@ export function demoData(today = new Date()) {
       { kind: 'premi', title: 'Premi', goal: 'Serata film', target: 10,
         kids: [{ name: 'Lia', stars: 7 }, { name: 'Nico', stars: 5 }],
         items: [
-          { text: 'Rifare il letto', note: 'Ogni mattina', who: 'Lia', icon: '🛏️', stars: 1, done: true },
-          { text: 'Lavare i denti', note: 'Mattina e sera', who: 'Lia', icon: '🦷', stars: 1 },
-          { text: 'Leggere 10 minuti', note: 'Il libro della biblioteca', who: 'Lia', icon: '📚', stars: 2 },
-          { text: 'Riordinare i giochi', note: 'Prima di cena', who: 'Lia', icon: '🧸', stars: 1 },
-          { text: 'Apparecchiare la tavola', note: 'Per la cena', who: 'Nico', icon: '🍽️', stars: 1 },
-          { text: 'Annaffiare le piante', note: 'In salotto', who: 'Nico', icon: '🪴', stars: 1 }] },
+          { text: 'Rifare il letto', note: 'Ogni mattina', who: 'Lia', icon: 'bed', stars: 1, done: true },
+          { text: 'Lavare i denti', note: 'Mattina e sera', who: 'Lia', icon: 'tooth', stars: 1 },
+          { text: 'Leggere 10 minuti', note: 'Il libro della biblioteca', who: 'Lia', icon: 'book', stars: 2 },
+          { text: 'Riordinare i giochi', note: 'Prima di cena', who: 'Lia', icon: 'blocks', stars: 1 },
+          { text: 'Apparecchiare la tavola', note: 'Per la cena', who: 'Nico', icon: 'utensils', stars: 1 },
+          { text: 'Annaffiare le piante', note: 'In salotto', who: 'Nico', icon: 'plant', stars: 1 }] },
       { kind: 'todo', title: 'To-do', items: [
         { text: 'Prenotare la revisione auto', note: 'Entro fine mese', who: 'Papà' },
         { text: 'Rinnovare abbonamento bus', note: 'Fatto in tabaccheria', who: 'Mamma', done: true }] },
@@ -235,22 +244,22 @@ export function demoData(today = new Date()) {
       { text: 'Lampadine e pile', amount: 4000, cat: 'Casa', who: 'Papà', date: day(7) },
       { text: 'Libri di scuola', amount: 5855, cat: 'Bambini', who: 'Mamma', date: day(8) }],
     routines: [
-      { text: 'Preparare lo zaino', time: '07:30', who: 'Nico', kind: 'promemoria', icon: '🎒', date: d(0) },
-      { text: 'Timer schermo', time: '18:00', who: 'Nico', kind: 'timer', mins: 30, icon: '⏱️' },
-      { text: 'Apparecchiare la tavola', time: '19:30', who: 'Papà', kind: 'promemoria', icon: '🍽️' },
-      { text: 'Sciroppo', time: '20:00', who: 'Lia', kind: 'promemoria', icon: '💊', note: 'promemoria locale' },
-      { text: 'Lavare i denti', time: '20:30', who: 'Lia', kind: 'promemoria', icon: '🦷' }],
+      { text: 'Preparare lo zaino', time: '07:30', who: 'Nico', kind: 'promemoria', icon: 'backpack', date: d(0), history: [{ ts: zaino, by: 'Nico' }] },
+      { text: 'Timer schermo', time: '18:00', who: 'Nico', kind: 'timer', mins: 30, icon: 'timer' },
+      { text: 'Apparecchiare la tavola', time: '19:30', who: 'Papà', kind: 'promemoria', icon: 'utensils' },
+      { text: 'Sciroppo', time: '20:00', who: 'Lia', kind: 'promemoria', icon: 'pill', note: 'al bisogno', gap: 6, history: [{ ts: tNow - 2 * H, by: 'Lia' }, { ts: siropPrev, by: 'Lia' }] },
+      { text: 'Lavare i denti', time: '20:30', who: 'Lia', kind: 'promemoria', icon: 'tooth', history: [{ ts: denti, by: 'Lia' }] }],
   };
 }
 
 // ---- v4: finestra «Aggiungi» comune (logica pura, testabile) --------------------
 export const ADD_TYPES = [
-  { id: 'voce', label: 'Voce lista', icon: '🛒' },
-  { id: 'evento', label: 'Evento', icon: '📅' },
-  { id: 'spesa', label: 'Spesa', icon: '🧾' },
-  { id: 'missione', label: 'Missione', icon: '⭐' },
-  { id: 'promemoria', label: 'Promemoria', icon: '⏰' },
-  { id: 'persona', label: 'Persona', icon: '👤' },
+  { id: 'voce', label: 'Voce lista', icon: 'checkSquare' },
+  { id: 'evento', label: 'Evento', icon: 'calCheck' },
+  { id: 'spesa', label: 'Spesa', icon: 'receipt' },
+  { id: 'missione', label: 'Missione', icon: 'star' },
+  { id: 'promemoria', label: 'Promemoria', icon: 'alarm' },
+  { id: 'persona', label: 'Persona', icon: 'userPlus' },
 ];
 /** Tipo preselezionato in base alla schermata da cui si apre la finestra. */
 export function defaultAddType(screen, listKind = '') {
@@ -290,10 +299,12 @@ export function buildAdd(type, v, ctx) {
     if (type === 'promemoria' && v.timer) {
       const mins = Number(v.mins);
       if (!Number.isInteger(mins) || mins < 1 || mins > 240) return { error: 'I minuti del timer devono essere tra 1 e 240.' };
-      return { writes: [{ room: 'family', prefix: 'r_', fields: { text: name, time, day: '', who, kind: 'timer', mins, icon: '⏱️', note: '', date: '' } }], go: 'routine' };
+      return { writes: [{ room: 'family', prefix: 'r_', fields: { text: name, time, day: '', who, kind: 'timer', mins, icon: 'timer', note: '', date: '' } }], go: 'routine' };
     }
     if (type === 'evento') return { writes: [{ room: 'family', prefix: 'e_', fields: { text: name, date, time, who, note: '' } }], go: 'calendario' };
-    return { writes: [{ room: 'family', prefix: 'r_', fields: { text: name, time, day: date, who, kind: 'promemoria', mins: 0, icon: '⏰', note: '', date: '' } }], go: 'routine' };
+    const gs = String(v.gap ?? '').trim(), gap = gs === '' ? 0 : Number(gs);
+    if (gs !== '' && (!Number.isInteger(gap) || gap < 1 || gap > 72)) return { error: 'L\'intervallo minimo deve essere tra 1 e 72 ore (oppure vuoto).' };
+    return { writes: [{ room: 'family', prefix: 'r_', fields: { text: name, time, day: date, who, kind: 'promemoria', mins: 0, icon: 'alarm', note: '', date: '', gap } }], go: 'routine' };
   }
   if (type === 'missione') {
     const l = ctx.lists.find(x => x.id === v.premi && x.kind === 'premi');
@@ -302,7 +313,7 @@ export function buildAdd(type, v, ctx) {
     const stars = Math.min(5, Math.max(1, Math.round(Number(v.stars) || 1)));
     const writes = [];
     if (!(ctx.premiKids?.[l.id] || []).includes(who)) writes.push({ room: l.id, prefix: 'kid_', fields: { text: who, stars: 0 } });
-    writes.push({ room: l.id, prefix: '', fields: { text: name, who, stars, icon: '⭐', note: stars + (stars === 1 ? ' stellina' : ' stelline'), done: false, del: false } });
+    writes.push({ room: l.id, prefix: '', fields: { text: name, who, stars, icon: 'star', note: stars + (stars === 1 ? ' stellina' : ' stelline'), done: false, del: false } });
     return { writes, go: 'liste' };
   }
   if (type === 'persona') {
@@ -330,10 +341,45 @@ export function routineProgress(routines, today) {
   return { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
 }
 
+// ---- v6: storico routine (logica pura) -------------------------------------------
+const MON3 = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+export const shortDate = s => { const d = parseYmd(s); return d.getDate() + ' ' + MON3[d.getMonth()]; };
+/** «oggi 14:20» · «ieri 14:20» · «8 dic 14:20» (domani: «domani 14:20»). */
+export function whenLabel(ts, now = new Date()) {
+  const d = new Date(ts), n = daysBetween(ymd(now), ymd(d));
+  const pre = n === 0 ? 'oggi' : n === -1 ? 'ieri' : n === 1 ? 'domani' : d.getDate() + ' ' + MON3[d.getMonth()];
+  return pre + ' ' + hhmm(d);
+}
+/** «adesso» · «12 min fa» · «2 h fa» · «3 g fa». */
+export function agoLabel(ts, now = new Date()) {
+  const m = Math.floor((now.getTime() - ts) / 60000);
+  if (m < 1) return 'adesso';
+  if (m < 60) return m + ' min fa';
+  const h = Math.floor(m / 60);
+  return h < 24 ? h + ' h fa' : Math.floor(h / 24) + ' g fa';
+}
+/** Esecuzioni di una routine, dalla più recente. */
+export const routineHistory = (history, rid) => history.filter(x => x.rid === rid).sort((a, b) => b.ts - a.ts);
+/** Ultima esecuzione e prossima ora possibile (intervallo minimo facoltativo in ore). */
+export function routineLast(entries, gapH, now = new Date()) {
+  if (!entries.length) return null;
+  const ts = entries[0].ts;
+  const out = { ts, last: 'Ultima: ' + whenLabel(ts, now) + ' · ' + agoLabel(ts, now), next: '', ready: true };
+  const g = Number(gapH) || 0;
+  if (g > 0) {
+    const nt = ts + g * 3600000, nd = new Date(nt);
+    const dd = daysBetween(ymd(now), ymd(nd));
+    const when = dd === 0 ? 'dalle ' + hhmm(nd) : dd === 1 ? 'domani dalle ' + hhmm(nd) : dd === -1 ? 'da ieri ' + hhmm(nd) : 'dal ' + whenLabel(nt, now);
+    out.ready = now.getTime() >= nt;
+    out.next = out.ready ? 'Pronta ora (' + when + ')' : 'Prossima ' + when;
+  }
+  return out;
+}
+
 /** v5: esportazione/importazione JSON delle stanze (solo locale: il file resta sul dispositivo dell'utente). */
 export const EXPORT_FORMAT = 'liste-privacy-export';
 export function buildExport(lists, meta = {}, now = new Date()) {
-  return { format: EXPORT_FORMAT, version: 1, exported: now.toISOString(), meta: { familyId: meta.familyId || null, meteo: !!meta.meteo },
+  return { format: EXPORT_FORMAT, version: 1, exported: now.toISOString(), meta: { familyId: meta.familyId || null },
     lists: lists.map(l => ({ id: l.id, secret: l.secret, kind: l.kind, salt: l.salt ?? null, title: l.title || '', listKind: l.listKind || '', state: l.state || {}, created: l.created || 0 })) };
 }
 /** Valida un export: -> { lists, meta } oppure { error }. Le stanze senza id/segreto validi vengono scartate. */

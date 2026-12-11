@@ -382,8 +382,12 @@ try {
     assert.ok(!/Altro/.test(await G.page.textContent('#nav')));
     const widths = await G.page.$$eval('#nav .nv', b => b.map(x => Math.round(x.getBoundingClientRect().width)));
     assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, 'larghezze ' + widths);
-    const lab = await G.page.$eval('#nav-oggi', b => { const i = b.querySelector('svg').getBoundingClientRect(), s = b.querySelector('span'); return { above: i.bottom <= s.getBoundingClientRect().top + 1, fs: getComputedStyle(s).fontSize, fw: getComputedStyle(s).fontWeight }; });
-    assert.deepEqual(lab, { above: true, fs: '12px', fw: '800' });
+    // v6: su telefono solo icone (24 px, centrate), nome in aria-label; nessun testo visibile
+    const lab = await G.page.$$eval('#nav .nv', bs => bs.map(b => { const i = b.querySelector('svg').getBoundingClientRect(), r = b.getBoundingClientRect(); return { label: b.getAttribute('aria-label'), span: getComputedStyle(b.querySelector('span')).display, w: Math.round(i.width), dx: Math.abs((i.left + i.width / 2) - (r.left + r.width / 2)), dy: Math.abs((i.top + i.height / 2) - (r.top + r.height / 2)), icon: b.querySelector('svg').dataset.icon }; }));
+    assert.deepEqual(lab.map(l => l.label), ['Oggi', 'Liste', 'Calendario', 'Routine', 'Spese']);
+    assert.deepEqual(lab.map(l => l.icon), ['home', 'list', 'cal', 'heart', 'receipt']);
+    for (const l of lab) { assert.equal(l.span, 'none'); assert.equal(l.w, 24); assert.ok(l.dx < 1 && l.dy < 1, 'icona centrata ' + JSON.stringify(l)); }
+    assert.equal(await G.page.$$eval('#nav .nv', bs => bs.filter(b => b.innerText.trim()).length), 0);
     await openSettings(G.page); await G.page.click('#demoBtn');
     await G.page.waitForSelector('#statItems');
     assert.equal(await G.page.textContent('#statEvents'), '2');
@@ -407,7 +411,7 @@ try {
     assert.equal(await G.page.getAttribute('#setBtn', 'aria-pressed'), 'false');
   });
 
-  await step('v5: intestazione identica (scudo, ＋, ⚙ stesse coordinate) su Oggi, Liste, lista aperta, Calendario, Routine, Spese, Impostazioni; nessuna freccia', async () => {
+  await step('v5/v6: intestazione identica (icona sezione 44x44 tinta, ＋, ⚙ stesse coordinate) su Oggi, Liste, lista aperta, Calendario, Routine, Spese, Impostazioni; nessuna freccia', async () => {
     for (const [w, hh] of [[390, 844], [360, 640], [1024, 768]]) {
       await G.page.setViewportSize({ width: w, height: hh });
       let ref = null;
@@ -415,6 +419,9 @@ try {
       for (const v of views) {
         await v(); await G.page.waitForTimeout(80);
         const r = await G.page.evaluate(() => Object.fromEntries(['#logo', '#title', '#addTop', '#setBtn', '#hd'].map(s => { const b = document.querySelector(s).getBoundingClientRect(); return [s, s === '#title' ? [Math.round(b.x), Math.round(b.y)] : [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]]; })));
+        const sec = await G.page.evaluate(() => { const l = document.querySelector('#logo'); return { s: document.documentElement.dataset.screen, bg: l.style.backgroundColor, icon: l.querySelector('svg')?.dataset.icon, n: l.querySelectorAll('svg').length, sw: l.querySelector('svg')?.getAttribute('stroke-width') }; });
+        const EXP = { oggi: ['home', 'rgb(255, 211, 194)'], liste: ['list', 'rgb(201, 239, 224)'], calendario: ['cal', 'rgb(228, 221, 248)'], routine: ['heart', 'rgb(248, 212, 228)'], spese: ['receipt', 'rgb(227, 239, 196)'], impostazioni: ['gear', 'rgb(228, 221, 248)'] };
+        assert.deepEqual([sec.icon, sec.bg, sec.n, sec.sw], [...EXP[sec.s], 1, '1.9'], 'icona sezione ' + JSON.stringify(sec));
         const back = await G.page.$$('#hd .back, #hd [aria-label="Indietro"]');
         assert.equal(back.length, 0);
         if (!ref) ref = r; else assert.deepEqual(r, ref, 'intestazione diversa a ' + w);
@@ -508,6 +515,163 @@ try {
     await R.close();
   });
 
+  await step('v6: nessun rettangolo blu al tocco (-webkit-tap-highlight-color: transparent), anello di focus solo con :focus-visible', async () => {
+    const p = G.page;
+    await p.setViewportSize({ width: 390, height: 844 });
+    for (const s of ['oggi', 'routine', 'calendario']) {
+      await p.click('#nav-' + s); await idle(p);
+      const bad = await p.evaluate(() => [document.documentElement, document.body, ...document.querySelectorAll('button, input, select, a, label')].map(e => [e.id || e.className || e.tagName, getComputedStyle(e).webkitTapHighlightColor]).filter(([, c]) => c !== 'rgba(0, 0, 0, 0)'));
+      assert.deepEqual(bad, [], s);
+    }
+    await p.click('#nav-liste'); await idle(p);
+    const tap = await p.evaluate(() => ({ id: document.activeElement.id, o: getComputedStyle(document.activeElement).outlineStyle }));
+    assert.deepEqual(tap, { id: 'nav-liste', o: 'none' });
+    await p.keyboard.press('Shift+Tab');
+    const kb = await p.evaluate(() => ({ id: document.activeElement.id, o: getComputedStyle(document.activeElement).outlineStyle, fv: document.activeElement.matches(':focus-visible') }));
+    assert.deepEqual(kb, { id: 'nav-oggi', o: 'solid', fv: true });
+  });
+
+  await step('v6: liquido mai tagliato: path campionato a ogni frame Oggi -> Spese -> Oggi dentro viewBox e contenitore (barra in basso e laterale)', async () => {
+    const p = G.page;
+    const sample = target => p.evaluate(t => new Promise(res => {
+      const nav = document.querySelector('#navIn'), svg = nav.querySelector('.liquid'), path = svg.querySelector('path');
+      const out = []; let frames = 0, maxLen = 0;
+      document.querySelector('#nav-' + t).click();
+      const t0 = performance.now();
+      const f = () => {
+        const vb = svg.viewBox.baseVal, b = path.getBBox(), pr = path.getBoundingClientRect(), nr = nav.getBoundingClientRect(), sr = svg.getBoundingClientRect();
+        frames++; maxLen = Math.max(maxLen, nav.dataset.axis === 'x' ? b.width : b.height);
+        const e = 0.5;
+        if (b.x < vb.x - e || b.y < vb.y - e || b.x + b.width > vb.x + vb.width + e || b.y + b.height > vb.y + vb.height + e) out.push('viewBox ' + JSON.stringify([b.x, b.y, b.width, b.height, vb.width, vb.height]));
+        if (pr.left < nr.left - e || pr.top < nr.top - e || pr.right > nr.right + e || pr.bottom > nr.bottom + e) out.push('contenitore ' + JSON.stringify([pr.left, pr.right, nr.left, nr.right]));
+        if (Math.abs(sr.width - nr.width) > 0.5 || Math.abs(sr.height - nr.height) > 0.5) out.push('svg != contenitore');
+        if (performance.now() - t0 < 900) requestAnimationFrame(f); else res({ out, frames, maxLen, axis: nav.dataset.axis, ov: getComputedStyle(svg).overflow });
+      };
+      requestAnimationFrame(f);
+    }), target);
+    for (const [w, hh, axis] of [[390, 844, 'x'], [360, 640, 'x'], [1024, 768, 'y']]) {
+      await p.setViewportSize({ width: w, height: hh }); await p.waitForTimeout(100);
+      await p.click('#nav-oggi'); await idle(p);
+      for (const t of ['spese', 'oggi', 'spese', 'liste', 'spese', 'oggi']) {
+        const r = await sample(t);
+        assert.equal(r.axis, axis); assert.ok(r.frames > 20, 'frames ' + r.frames);
+        assert.deepEqual(r.out.slice(0, 3), [], w + ' -> ' + t);
+        if (t !== 'liste') assert.ok(r.maxLen > 100, 'si allunga ' + r.maxLen);
+        await idle(p);
+      }
+    }
+    // barra laterale: icona + etichetta
+    const side = await p.$$eval('#nav .nv', bs => bs.map(b => [getComputedStyle(b.querySelector('span')).display, b.innerText.trim(), Math.round(b.querySelector('svg').getBoundingClientRect().width)]));
+    assert.deepEqual(side, [['block', 'Oggi', 24], ['block', 'Liste', 24], ['block', 'Calendario', 24], ['block', 'Routine', 24], ['block', 'Spese', 24]]);   // span nel flex = block (visibile)
+    await p.setViewportSize({ width: 390, height: 844 });
+  });
+
+  await step('v6: zero emoji nell\'interfaccia (testi, opzioni, aria-label) e tutte le icone monoline da src/icons.js', async () => {
+    const p = G.page;
+    const scan = async where => {
+      const r = await p.evaluate(() => {
+        const re = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F]/u;
+        const texts = [document.body.innerText, ...[...document.querySelectorAll('option')].map(o => o.textContent), ...[...document.querySelectorAll('[aria-label],[title],[placeholder]')].flatMap(e => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('placeholder')]).filter(Boolean)];
+        const svgs = [...document.querySelectorAll('#shell svg, #sheet svg')].filter(s => !s.classList.contains('liquid'));
+        return { emoji: texts.filter(t => re.test(t)).map(t => t.slice(0, 40)), bad: svgs.filter(s => !s.dataset.icon || s.getAttribute('stroke-width') !== '1.9' || s.getAttribute('fill') !== 'none' || s.getAttribute('viewBox') !== '0 0 24 24' || s.getAttribute('stroke-linecap') !== 'round' || s.getAttribute('stroke-linejoin') !== 'round' || [...s.querySelectorAll('*')].some(x => x.getAttribute('fill') && x.getAttribute('fill') !== 'none')).map(s => s.outerHTML.slice(0, 80)), n: svgs.length };
+      });
+      assert.deepEqual(r.emoji, [], 'emoji in ' + where); assert.deepEqual(r.bad, [], 'icone non monoline in ' + where); assert.ok(r.n > 5, where);
+    };
+    for (const s of NAVS) { await p.click('#nav-' + s); await scan(s); }
+    await p.click('#nav-liste');
+    for (const k of ['spesa', 'compiti', 'premi', 'todo', 'regali', 'gita']) { await p.click('#nav-liste'); await p.click('.ltile[data-kind=' + k + ']'); await scan('lista ' + k); }
+    await p.click('#nav-routine'); await p.click('#routines li.ri .rmain'); await p.waitForSelector('#histList'); await scan('storico');
+    await openSettings(p); await scan('impostazioni');
+    for (const v of ['#rowShare', '#rowPeople', '#rowDevices']) { await p.click(v); await scan(v); await p.click('#setBack'); }
+    await p.click('#nav-liste'); await openSheet(p, '#addTop');
+    for (const t of ['voce', 'evento', 'spesa', 'missione', 'promemoria', 'persona']) { await p.click('.ty[data-type=' + t + ']'); await scan('aggiungi ' + t); }
+    await p.click('.ty[data-type=promemoria]'); await p.click('#addTimer'); await scan('aggiungi timer');
+    await p.click('.ty[data-type=voce]'); await p.click('#mode-newlist'); await scan('nuova lista'); await p.click('#mode-join'); await scan('unisciti');
+    await p.click('#addClose'); await sheetClosed(p);
+  });
+
+  await step('v6: storico Routine (spunta registra, togliere la spunta non cancella, pannello dal più recente, cancella voce) + intervallo «Prossima dalle»', async () => {
+    const p = G.page;
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.click('#nav-routine');
+    const card = n => '#routines li.ri:has(.nm:text-is("' + n + '"))';
+    // demo: Sciroppo ogni 6 h con ultima dose ~2 h fa
+    assert.match(await p.textContent(card('Sciroppo') + ' .lh'), /^Ultima: oggi \d\d:\d\d · 2 h fa$/);
+    assert.match(await p.textContent(card('Sciroppo') + ' .nx'), /^Prossima dalle \d\d:\d\d$/);
+    assert.match(await p.textContent(card('Preparare lo zaino') + ' .lh'), /^Ultima: oggi \d\d:\d\d/);
+    // spunta -> voce nello storico
+    assert.equal(await p.$(card('Apparecchiare la tavola') + ' .lh'), null);
+    await p.click(card('Apparecchiare la tavola') + ' .kcb');
+    await waitFor(async () => /^Ultima: oggi \d\d:\d\d · adesso$/.test((await p.textContent(card('Apparecchiare la tavola') + ' .lh').catch(() => '')) || ''), 'ultima adesso');
+    await p.click(card('Apparecchiare la tavola') + ' .kcb');           // togli la spunta: lo storico resta
+    await waitFor(async () => (await p.getAttribute(card('Apparecchiare la tavola') + ' .kcb', 'aria-pressed')) === 'false', 'spunta tolta');
+    assert.match(await p.textContent(card('Apparecchiare la tavola') + ' .lh'), /adesso/);
+    // pannello storico di Sciroppo: 2 voci dal più recente, cancella la più recente
+    await p.click(card('Sciroppo') + ' .rmain');
+    await p.waitForSelector('#histList');
+    assert.equal(await p.textContent('#histTitle'), 'Sciroppo');
+    assert.equal(await p.textContent('#title'), 'Routine');
+    const ts = await p.$$eval('#histList .hrow', l => l.map(x => Number(x.dataset.ts)));
+    assert.equal(ts.length, 2); assert.ok(ts[0] > ts[1], 'ordine inverso');
+    assert.match(await p.textContent('#histList .hrow:first-child'), /^Oggi \d\d:\d\d.*Lia/);
+    const nextBefore = await p.textContent('#histNext');
+    await p.click('#histList .hrow:first-child .del');
+    await waitFor(async () => (await p.$$('#histList .hrow')).length === 1, 'voce cancellata');
+    assert.notEqual(await p.textContent('#histNext'), nextBefore);
+    assert.match(await p.textContent('#histLast'), /^Ultima: (ieri|oggi) \d\d:\d\d · \d+ h fa$/);
+    await p.click('#histBack'); await p.waitForSelector('#routines');
+    assert.notEqual(await p.textContent(card('Sciroppo') + ' .nx'), nextBefore);
+    // nuovo promemoria con intervallo minimo 8 h dal ＋ -> spunta -> «Prossima dalle» = adesso + 8 h
+    await openSheet(p, '#addTop');
+    assert.equal(await p.getAttribute('.ty.on', 'data-type'), 'promemoria');
+    assert.ok(await p.$('#addGap'));
+    await p.fill('#addName', 'Antibiotico demo'); await p.fill('#addGap', '99'); await p.click('#addSave'); assert.match(await p.textContent('#formError'), /intervallo/i);
+    await p.click('#addTimer'); assert.equal(await p.$('#addGap'), null); await p.click('#addTimer');
+    await p.fill('#addGap', '8'); await p.click('.pp[data-who="Lia"]'); await p.click('#addSave'); await sheetClosed(p);
+    await waitFor(() => p.$(card('Antibiotico demo')), 'promemoria creato');
+    await p.click(card('Antibiotico demo') + ' .kcb');
+    const want = await p.evaluate(() => { const d = new Date(Date.now() + 8 * 3600000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); });
+    await waitFor(async () => ((await p.textContent(card('Antibiotico demo') + ' .nx').catch(() => '')) || '').includes(want), 'prossima +8 h');
+    await reload(G); await p.click('#nav-routine');
+    assert.match(await p.textContent(card('Antibiotico demo') + ' .lh'), /^Ultima: oggi/);
+    // timer arrivato a zero = esecuzione nello storico (orologio finto)
+    const TT = await newDevice('TT');
+    await TT.page.clock.install();
+    await open(TT); await openSettings(TT.page); await TT.page.click('#demoBtn'); await TT.page.waitForSelector('#statItems');
+    await TT.page.click('#nav-routine');
+    assert.equal(await TT.page.$(card('Timer schermo · 30 min') + ' .lh'), null);
+    await TT.page.click(card('Timer schermo · 30 min') + ' .kcb.play');
+    await TT.page.clock.runFor(30 * 60000 + 2000);
+    await waitFor(async () => /^Ultima: oggi/.test((await TT.page.textContent(card('Timer schermo · 30 min') + ' .lh').catch(() => '')) || ''), 'timer finito nello storico');
+    await TT.ctx.close();
+  });
+
+  await step('v6: Calendario: tocco su un giorno -> eventi del giorno + «Nuovo evento · g mmm» -> «Aggiungi» liquida su Evento col giorno precompilato', async () => {
+    const p = G.page;
+    await p.click('#nav-calendario');
+    const day = await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + (d.getDate() > 25 ? -3 : 3)); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); });
+    const M3 = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+    const label = 'Nuovo evento · ' + Number(day.slice(8)) + ' ' + M3[Number(day.slice(5, 7)) - 1];
+    await p.click('#calDays button[data-date="' + day + '"]');
+    assert.equal(await p.getAttribute('#calDays .sel', 'data-date'), day);
+    assert.equal((await p.textContent('#calNewEv')).trim(), label);
+    assert.equal(await p.getAttribute('#calNewEv', 'data-date'), day);
+    assert.ok((await p.textContent('#agenda')).includes('Nessun evento in questo giorno.') || (await p.$$('#agenda .agi')).length > 0);
+    assert.equal(await p.$$eval('#calNewEv path', ps => ps.filter(x => x.getAttribute('d') === 'M12 5v14M5 12h14').length), 0);
+    const anim = await p.evaluate(() => { document.querySelector('#calNewEv').click(); return { anim: document.querySelector('#sheet').dataset.anim, goo: !!document.querySelector('#sheet .goo') }; });
+    assert.deepEqual(anim, { anim: 'opening', goo: true });
+    await sheetOpen(p);
+    assert.equal(await p.getAttribute('.ty.on', 'data-type'), 'evento');
+    assert.equal(await p.inputValue('#addDate'), day);
+    await p.fill('#addName', 'Gita al parco v6'); await p.fill('#addTime', '10:00'); await p.click('#addSave'); await sheetClosed(p);
+    await waitFor(async () => (await p.textContent('#agenda')).includes('Gita al parco v6'), 'evento nel giorno');
+    assert.equal(await p.getAttribute('#calDays .sel', 'data-date'), day);
+    await openSheet(p, '#addTop');
+    assert.equal(await p.getAttribute('.ty.on', 'data-type'), 'evento'); assert.equal(await p.inputValue('#addDate'), day);
+    await p.click('#addClose'); await sheetClosed(p);
+    await p.click('#calDays button.td');                     // torna a oggi per i passi successivi
+  });
+
   await step('v5: layout adattivo 360x640 / 390x844 / 1024x768 (tessere compatte, dettagli, barra laterale, Liste 3 colonne), zero overflow orizzontale', async () => {
     const V = await newDevice('V');
     await open(V); await openSettings(V.page); await V.page.click('#demoBtn'); await V.page.waitForSelector('#statItems');
@@ -547,20 +711,18 @@ try {
     await V.ctx.close();
   });
 
-  await step('v5: Impostazioni = zona tecnica (privacy, link/chiave, persone, dispositivi, esporta/importa, meteo spento di default e persistito, rimozione dati)', async () => {
+  await step('v5: Impostazioni = zona tecnica (privacy, link/chiave, persone, dispositivi, esporta/importa, rimozione dati; v6 senza Meteo)', async () => {
     const p = G.page;
     await openSettings(p);
     const txt = await p.textContent('#app');
-    for (const w of ['PRIVACY E CONDIVISIONE', 'Link e chiave di condivisione', 'La chiave non lascia mai il dispositivo', 'FAMIGLIA E DISPOSITIVI', 'Persone', 'Dispositivi', 'DATI', 'Esporta', 'Importa', 'OPZIONALE', 'Meteo', 'Spento · usa internet se acceso', 'Rimuovi i dati da questo telefono']) assert.ok(txt.includes(w), w);
-    assert.equal(await p.getAttribute('#meteoToggle', 'aria-checked'), 'false');
+    for (const w of ['PRIVACY E CONDIVISIONE', 'Link e chiave di condivisione', 'La chiave non lascia mai il dispositivo', 'FAMIGLIA E DISPOSITIVI', 'Persone', 'Dispositivi', 'DATI', 'Esporta', 'Importa', 'Rimuovi i dati da questo telefono']) assert.ok(txt.includes(w), w);
+    for (const w of ['Meteo', 'OPZIONALE', 'meteo']) assert.ok(!txt.includes(w), 'v6 senza ' + w);
+    assert.equal(await p.$('#meteoToggle, #rowMeteo'), null);
     assert.equal(await p.textContent('#status'), 'Sincronizzato');
     const M = await newDevice('M');
     await open(M); await openSettings(M.page);
     assert.equal(await M.page.textContent('#rowLocal .tx'), 'Solo locale'); assert.equal(await M.page.textContent('#status'), 'Attivo');
-    assert.equal(await M.page.getAttribute('#meteoToggle', 'aria-checked'), 'false');
-    await M.page.click('#meteoToggle'); assert.equal(await M.page.getAttribute('#meteoToggle', 'aria-checked'), 'true');
-    await reload(M); await openSettings(M.page); assert.equal(await M.page.getAttribute('#meteoToggle', 'aria-checked'), 'true');
-    await M.page.click('#meteoToggle'); await reload(M); await openSettings(M.page); assert.equal(await M.page.getAttribute('#meteoToggle', 'aria-checked'), 'false');
+    assert.equal(await M.page.$('#meteoToggle'), null);
     // esporta da G -> importa su M (stesse stanze), poi rimozione dati su M
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#exportBtn')]);
     const file = join(persist, 'export.json'); await dl.saveAs(file);
@@ -583,7 +745,7 @@ try {
     await p.click('#setBack');
   });
 
-  await step('v5 QA1: testo privacy onesto, Premi senza form «Aggiungi un bambino», import (demo disattivata, Meteo ripristinato, stanze scartate), Premi non troncato a 390/375', async () => {
+  await step('v5 QA1: testo privacy onesto, Premi senza form «Aggiungi un bambino», import (demo disattivata, stanze scartate; v6: export senza Meteo, con storico routine), Premi non troncato a 390/375', async () => {
     const fs = await import('node:fs/promises');
     const p = G.page;
     await p.setViewportSize({ width: 390, height: 844 });
@@ -611,27 +773,26 @@ try {
     await M2.page.click('#addTop'); await sheetOpen(M2.page);
     assert.equal(await M2.page.getAttribute('.ty.on', 'data-type'), 'missione'); assert.equal(await M2.page.getAttribute('.pp.on', 'data-who'), 'Bimba');
     await M2.page.click('#addClose'); await sheetClosed(M2.page);
-    // 3-4 export con Meteo acceso -> file con una stanza manomessa e una voce non valida -> import su dispositivo pulito
-    await openSettings(p); await p.click('#meteoToggle');
+    // 3-4 export -> file con una stanza manomessa e una voce non valida -> import su dispositivo pulito
+    await openSettings(p);
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#exportBtn')]);
     const file = join(persist, 'export-qa1.json'); await dl.saveAs(file);
-    await p.click('#meteoToggle');
-    assert.equal(await p.getAttribute('#meteoToggle', 'aria-checked'), 'false');
     const data = JSON.parse(await fs.readFile(file, 'utf8'));
-    assert.equal(data.meta.meteo, true);
+    assert.equal('meteo' in data.meta, false);
+    const famRoom = data.lists.find(l => l.listKind === 'famiglia');
+    assert.ok(Object.keys(famRoom.state).some(k => k.startsWith('h_')), 'storico nell\'export');
+    assert.ok(Object.values(famRoom.state).some(r => r.f.gap && r.f.gap.v === 6), 'intervallo nell\'export');
     const total = data.lists.length;
     const bad = JSON.parse(JSON.stringify(data)); bad.lists[0].secret = 'A'.repeat(43); bad.lists.push({ id: 'zz' });
     const badFile = join(persist, 'export-qa1-bad.json'); await fs.writeFile(badFile, JSON.stringify(bad));
     const goodFile = file;
     const N = await newDevice('N2'); await open(N); await openSettings(N.page);
-    assert.equal(await N.page.getAttribute('#meteoToggle', 'aria-checked'), 'false');
     assert.equal(await N.page.isDisabled('#demoBtn'), false);
     await N.page.setInputFiles('#importFile', badFile); await N.page.waitForSelector('#dataMsg');
     assert.equal(await N.page.textContent('#dataMsg'), 'Importate ' + (total - 1) + ' stanze, 2 scartate.');
     assert.equal(await N.page.isDisabled('#demoBtn'), true); assert.equal(await N.page.textContent('#demoBtn'), 'Dati demo già caricati');
-    assert.equal(await N.page.getAttribute('#meteoToggle', 'aria-checked'), 'true');
+    await N.page.click('#nav-routine'); await N.page.waitForSelector('#routines li.ri:has(.nm:text-is("Sciroppo")) .nx');
     await reload(N); await openSettings(N.page);
-    assert.equal(await N.page.getAttribute('#meteoToggle', 'aria-checked'), 'true');
     assert.equal(await N.page.isDisabled('#demoBtn'), true);
     await N.page.setInputFiles('#importFile', goodFile); await waitFor(async () => /^Importate \d+ stanze\.$/.test(await N.page.textContent('#dataMsg')), 'import completo');
     await N.ctx.close(); await M2.ctx.close();
@@ -775,7 +936,7 @@ try {
     await H.ctx.close();
   });
 
-  await step('privacy sul filo: chiave/passphrase mai inviate; relay riceve solo blob binari; nessuna richiesta esterna (meteo spento)', async () => {
+  await step('privacy sul filo: chiave/passphrase mai inviate; relay riceve solo blob binari; nessuna richiesta esterna', async () => {
     const secrets = [token, Buffer.from(parseKeyToken(token).secret).toString('base64').replace(/=+$/, ''), 'frase molto segreta', 'Latte', 'Pane', 'Uova', 'Spesa', 'Documento-X', 'Piscina', 'Serata film', 'Bolletta luce', 'Recita di Natale', 'Gelato'];
     const relayReqs = wire.filter(w => w.url.startsWith(RELAY));
     assert.ok(relayReqs.length > 5);
@@ -803,9 +964,9 @@ try {
     const checks = [];
     const small = [];
     const tap = () => p.evaluate(() => [...document.querySelectorAll('button')].filter(b => b.offsetParent && !b.closest('#sheet')).map(b => { const r = b.getBoundingClientRect(); return { id: b.id || b.className || b.textContent.slice(0, 16), w: r.width, h: r.height }; }).filter(r => r.h < 44 || r.w < 44));
-    await p.click('#nav-calendario'); for (const s of ['.wk div', '.agi .s', '.agi .h', '.chip .cn']) checks.push(...await measure(s)); small.push(...await tap());
+    await p.click('#nav-calendario'); for (const s of ['.wk div', '.agi .s', '.agi .h', '.chip .cn', '.evbtn']) checks.push(...await measure(s)); small.push(...await tap());
     await p.click('#nav-oggi'); for (const s of ['.ev .tm', '.ev .wh', '.timer .ts', '.small', '.st .l', '.hf .hn', '.li .c', '.med span']) checks.push(...await measure(s)); small.push(...await tap());
-    await p.click('#nav-routine'); for (const s of ['.ri .q', '.ri .nm', '.who .wn', '.sum .ac']) checks.push(...await measure(s)); small.push(...await tap());
+    await p.click('#nav-routine'); for (const s of ['.ri .q', '.ri .nm', '.who .wn', '.sum .ac', '.ri .lh', '.ri .nx']) checks.push(...await measure(s)); small.push(...await tap());
     await p.click('#nav-liste'); for (const s of ['.ltile .tc', '.ltile .tn']) checks.push(...await measure(s)); small.push(...await tap());
     for (const s of NAVS) { await p.click('#nav-' + s); }
     checks.push(...await measure('.nv span'));

@@ -1,4 +1,4 @@
-// Indicatore "liquido" della navigazione (v5: orizzontale in basso o verticale nella barra laterale): pillola SVG separata dietro le voci.
+// Indicatore "liquido" della navigazione (v6: mai tagliato ai lati; v5: orizzontale in basso o verticale nella barra laterale): pillola SVG separata dietro le voci.
 // Il bordo anteriore parte subito verso la nuova voce, la coda resta indietro (goccia con strozzatura,
 // gradiente dal vecchio al nuovo colore), poi la coda recupera con un leggero rimbalzo. v4: ~750 ms (più lento, leggibile per i bambini).
 
@@ -17,8 +17,10 @@ export function mix(a, b, t) {
   return '#' + A.map((v, i) => Math.round(lerp(v, B[i], clamp(t))).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
-/** Bordi (coda, testa) della pillola al tempo p in [0,1] per uno spostamento da [a0,a1] a [b0,b1]. */
-export function edgesAt(p, from, to) {
+/** Bordi (coda, testa) della pillola al tempo p in [0,1] per uno spostamento da [a0,a1] a [b0,b1].
+ *  v6: lo e hi = limiti del contenitore. Il rimbalzo (easeOutBack/molla) non li supera mai: sulle voci estreme
+ *  (Oggi, Spese) la goccia si schiaccia contro il bordo invece di essere tagliata da una linea verticale netta. */
+export function edgesAt(p, from, to, lo = -Infinity, hi = Infinity) {
   const W = from[1] - from[0];
   const dir = to[0] >= from[0] ? 1 : -1;
   const leadS = dir > 0 ? from[1] : from[0], leadE = dir > 0 ? to[1] : to[0];
@@ -28,7 +30,10 @@ export function edgesAt(p, from, to) {
   if (p >= 1) { tail = tailE; }
   const min = W * 0.82;
   if (dir > 0) tail = Math.min(tail, lead - min); else tail = Math.max(tail, lead + min);
-  return { tail, head: p >= 1 ? leadE : lead, dir };
+  let head = p >= 1 ? leadE : lead;
+  const c = x => Math.min(hi, Math.max(lo, x));
+  head = c(head); tail = c(tail);
+  return { tail, head, dir };
 }
 
 /** Path SVG: goccia tra due bordi x. hT/hH = semi-altezze coda/testa, k = allungamento 0..1. */
@@ -119,7 +124,8 @@ export class Liquid {
     const vert = to[4];
     this.svg.setAttribute('viewBox', '0 0 ' + this.nav.clientWidth + ' ' + this.nav.clientHeight);
     const W = to[1] - to[0];
-    const { tail, head } = from[0] === to[0] && from[4] === vert ? { tail: to[0], head: to[1] } : edgesAt(p, from, to);
+    const span = vert ? this.nav.clientHeight : this.nav.clientWidth;
+    const { tail, head } = from[0] === to[0] && from[4] === vert ? { tail: to[0], head: to[1] } : edgesAt(p, from, to, PAD, span - PAD);
     if (vert) {
       this.path.setAttribute('d', liquidPathV(tail, head, to[2], to[3], 26, W));
       this.grad.setAttribute('x1', '0'); this.grad.setAttribute('x2', '0');

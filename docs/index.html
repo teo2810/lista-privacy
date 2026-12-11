@@ -14,19 +14,19 @@
 <body>
   <div class="app" id="shell">
     <header class="hd" id="hd">
-      <div class="logo" id="logo" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#2F7A55" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div>
+      <div class="logo" id="logo" aria-hidden="true"></div>
       <h1 class="ttl" id="title">Oggi</h1>
-      <button class="hb add" id="addTop" type="button" aria-label="Aggiungi" title="Aggiungi"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#6B3320" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-      <button class="hb set" id="setBtn" type="button" aria-label="Impostazioni" title="Impostazioni" aria-pressed="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#4A3F6B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      <button class="hb add" id="addTop" type="button" aria-label="Aggiungi" title="Aggiungi"></button>
+      <button class="hb set" id="setBtn" type="button" aria-label="Impostazioni" title="Impostazioni" aria-pressed="false"></button>
     </header>
     <main id="app" aria-live="polite"></main>
     <nav id="nav" class="nav" aria-label="Sezioni">
       <div class="in" id="navIn">
-        <button class="nv" id="nav-oggi" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg><span>Oggi</span></button>
-        <button class="nv" id="nav-liste" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg><span>Liste</span></button>
-        <button class="nv" id="nav-calendario" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Calendario</span></button>
-        <button class="nv" id="nav-routine" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Routine</span></button>
-        <button class="nv" id="nav-spese" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg><span>Spese</span></button>
+        <button class="nv" id="nav-oggi" type="button"><span>Oggi</span></button>
+        <button class="nv" id="nav-liste" type="button"><span>Liste</span></button>
+        <button class="nv" id="nav-calendario" type="button"><span>Calendario</span></button>
+        <button class="nv" id="nav-routine" type="button"><span>Routine</span></button>
+        <button class="nv" id="nav-spese" type="button"><span>Spese</span></button>
       </div>
     </nav>
   </div>

@@ -43,7 +43,7 @@ test('evento e promemoria: giorno + ora validati', () => {
 
 test('timer (promemoria con minuti): salvato come timer, minuti 1-240, persona', () => {
   const t = buildAdd('promemoria', { name: 'Timer schermo', timer: true, mins: '45', time: '18:00', who: 'Nico', date: '2026-12-11' }, ctx).writes[0];
-  assert.deepEqual(t, { room: 'family', prefix: 'r_', fields: { text: 'Timer schermo', time: '18:00', day: '', who: 'Nico', kind: 'timer', mins: 45, icon: '⏱️', note: '', date: '' } });
+  assert.deepEqual(t, { room: 'family', prefix: 'r_', fields: { text: 'Timer schermo', time: '18:00', day: '', who: 'Nico', kind: 'timer', mins: 45, icon: 'timer', note: '', date: '' } });
   for (const bad of ['0', '241', '', 'abc', '1.5']) assert.match(buildAdd('promemoria', { name: 'T', timer: true, mins: bad }, ctx).error, /minuti/);
   assert.equal(buildAdd('promemoria', { name: 'T', timer: false, mins: '45' }, ctx).writes[0].fields.kind, 'promemoria');
 });

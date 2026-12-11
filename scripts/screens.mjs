@@ -1,4 +1,4 @@
-// v5: verifica sotto /lista-privacy/ + screenshot con dati demo (390x844, 360x640, 1024x768) + misure di layout.
+// v6: verifica sotto /lista-privacy/ + screenshot con dati demo (390x844, 360x640, 1024x768) + misure di layout.
 // Uso: npm run build && node scripts/screens.mjs [cartella-output]
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -47,6 +47,14 @@ const A = await device(390, 844);
 const sw = await A.page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return { scope: r.scope, state: r.active && r.active.state }; });
 for (const s of ['oggi', 'liste', 'calendario', 'routine', 'spese']) { await A.page.click('#nav-' + s); await settle(A.page); out[s + ' 390'] = await fit(A.page); await A.page.screenshot({ path: join(OUT, s + '.png') }); }
 await A.page.click('#setBtn'); await settle(A.page); out['impostazioni 390'] = await fit(A.page); await A.page.screenshot({ path: join(OUT, 'impostazioni.png') });
+// v6: giorno del calendario selezionato (+2: compleanno) con «Nuovo evento · …», storico della routine Sciroppo
+await A.page.click('#nav-calendario'); await settle(A.page);
+const d2 = await A.page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 2); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); });
+await A.page.click('#calDays button[data-date="' + d2 + '"]'); await A.page.waitForTimeout(300); out['calendario-giorno 390'] = await fit(A.page);
+await A.page.screenshot({ path: join(OUT, 'calendario-giorno.png') });
+await A.page.click('#nav-routine'); await settle(A.page);
+await A.page.click('#routines li.ri:has(.nm:text-is("Sciroppo")) .rmain'); await A.page.waitForTimeout(600); out['routine-storico 390'] = await fit(A.page);
+await A.page.screenshot({ path: join(OUT, 'routine-storico.png') });
 await A.page.click('#nav-liste'); await settle(A.page);
 await A.page.click('#addTop'); await A.page.waitForTimeout(330); await A.page.screenshot({ path: join(OUT, 'aggiungi-goccia.png') });
 await A.page.waitForFunction(() => document.querySelector('#sheet').dataset.anim === 'open');
