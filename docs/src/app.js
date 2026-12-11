@@ -15,7 +15,7 @@ import { Liquid, MOTION } from './liquid.js';
 import {
   SCREEN_COLORS, KINDS, FAMILY_KIND, PALETTE, EXPENSE_CATS, catColor, personColor, initial,
   ymd, hhmm, parseYmd, addDays, daysBetween, cap, longDate, shortDay, relDays, monthGrid, MONTHS, WEEKDAYS,
-  formatEuro, parseEuro, checkAmount, whoShown, ADD_TYPES, defaultAddType, buildAdd, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
+  formatEuro, parseEuro, checkAmount, whoShown, ADD_TYPES, defaultAddType, buildAdd, timerBanner, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
 } from './family.js';
 
 const $ = sel => document.querySelector(sel);
@@ -796,7 +796,10 @@ function closeAdd(instant = false) {
   const root = $('#sheet');
   if (!add || root.hidden || (root.dataset.anim === 'closing' && !instant)) return;
   const o = add.origin;
-  const done = () => { root.hidden = true; root.replaceChildren(); root.dataset.anim = 'closed'; app.inert = false; $('#nav').inert = false; delete document.documentElement.dataset.sheet; add = null; };
+  const done = () => {
+    root.hidden = true; root.replaceChildren(); root.dataset.anim = 'closed'; app.inert = false; $('#nav').inert = false; delete document.documentElement.dataset.sheet; add = null;
+    pendingJoin = null; notice = '';                   // un'unione abbandonata (link #key=p1 con passphrase) non resta in memoria
+  };
   if (instant || reduceMotion() || !o || !o.width) { done(); return; }
   root.dataset.anim = 'closing';
   const win = root.querySelector('.win'), dim = root.querySelector('.dim');
@@ -816,7 +819,10 @@ function closeAdd(instant = false) {
 
 function addField(label, input) { return h('label', { class: 'af' }, h('span', { class: 'lab' }, label), input); }
 function addInput(id, key, props = {}) {
-  return h('input', { id, class: 'field', autocomplete: 'off', ...props, value: add.v[key] ?? '', oninput: e => { add.v[key] = e.target.value; } });
+  return h('input', { id, class: 'field', autocomplete: 'off', ...props, value: add.v[key] ?? '', oninput: e => {
+    add.v[key] = e.target.value;
+    if (key === 'mins') { const el = $('#addTimerTxt'); if (el) el.textContent = timerBanner(e.target.value); }
+  } });
 }
 function addSelect(id, key, options) {
   const s = h('select', { id, class: 'field', onchange: e => { add.v[key] = e.target.value; } }, options.map(([v, t]) => h('option', { value: v }, t)));
@@ -828,8 +834,9 @@ function renderAdd() {
   const win = $('#addSheet'); if (!win || !add) return;
   const fam = family();
   const t = add.type;
+  const tileMode = t === 'voce' && add.mode !== 'item';          // nuova lista / unisciti: nessuna tessera selezionata
   const types = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Cosa vuoi aggiungere?' }, ADD_TYPES.map(ty =>
-    h('button', { type: 'button', class: 'ty' + (ty.id === t ? ' on' : ''), role: 'radio', 'aria-checked': String(ty.id === t), 'data-type': ty.id,
+    h('button', { type: 'button', class: 'ty' + (ty.id === t && !tileMode ? ' on' : ''), role: 'radio', 'aria-checked': String(ty.id === t && !tileMode), 'data-type': ty.id,
       onclick: () => { add.type = ty.id; add.mode = 'item'; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, ty.icon), ty.label)));
   const two = [];
   const mode = t === 'voce' ? add.mode : 'item';
@@ -878,7 +885,7 @@ function renderAdd() {
         : addField('Nome', addInput('addName', 'name', { type: 'text', maxlength: t === 'persona' ? '40' : '120', placeholder: { voce: 'Latte', evento: 'Piscina', spesa: 'Spesa settimanale', missione: 'Rifare il letto', promemoria: add.v.timer ? 'Timer schermo' : 'Sciroppo', persona: 'Nonna' }[t] })),
       two.length ? h('div', { class: 'two' }, two) : null,
       t === 'promemoria' ? h('button', { type: 'button', id: 'addTimer', class: 'tg' + (add.v.timer ? ' on' : ''), role: 'switch', 'aria-checked': String(!!add.v.timer),
-        onclick: () => { add.v.timer = !add.v.timer; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, '⏱️'), add.v.timer ? 'Timer attivo: dura N minuti' : 'Rendilo un timer (durata in minuti)') : null,
+        onclick: () => { add.v.timer = !add.v.timer; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, '⏱️'), h('span', { id: 'addTimerTxt' }, add.v.timer ? timerBanner(add.v.mins) : 'Rendilo un timer (durata in minuti)')) : null,
       mode === 'newlist' ? h('p', { class: 'hint' }, 'Senza passphrase viene generata una chiave casuale a 256 bit.') : null,
       people,
       t === 'voce' ? h('div', { class: 'modes' }, [['item', 'Aggiungi una voce'], ['newlist', 'Crea una nuova lista'], ['join', 'Unisciti con link o chiave']].filter(([m]) => m !== mode).map(([m, label]) =>

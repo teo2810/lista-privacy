@@ -308,3 +308,11 @@ export function buildAdd(type, v, ctx) {
   }
   return { error: 'Tipo sconosciuto.' };
 }
+
+/** Testo dell'interruttore Timer: minuti reali del campo, oppure un invito se vuoto o fuori da 1-240. */
+export function timerBanner(mins) {
+  const n = Number(mins);
+  if (String(mins ?? '').trim() === '' || !Number.isInteger(n) || n < 1 || n > 240) return 'Timer attivo: scegli da 1 a 240 minuti';
+  return 'Timer attivo: dura ' + n + (n === 1 ? ' minuto' : ' minuti');
+}
+

@@ -354,7 +354,7 @@ try {
   // ---------------------------------------------------------------- UI v3 famiglia
   const navColor = p => p.getAttribute('#nav', 'data-color');
   const idle = p => p.waitForFunction(() => document.querySelector('#nav').dataset.liquid === 'idle');
-  let famLink;
+  let famLink, link2, plink2;
   const G = await newDevice('G');
   await step('v3: nav a 5 voci di uguale larghezza, colore dominante per schermata (Oggi pesca, Spesa menta, Premi giallo, Calendario lilla)', async () => {
     await open(G);
@@ -722,7 +722,7 @@ try {
     await p.click('#nav-liste');
     await goo('#tab-new');
     assert.equal(await screenBefore(), 'liste');
-    assert.equal(await p.getAttribute('.ty.on', 'data-type'), 'voce');
+    assert.equal((await p.$$('.ty.on')).length, 0);   // giro 3: modo nuova lista, nessuna tessera selezionata
     assert.ok(await p.isVisible('#newTitle') && await p.isVisible('#newKind') && await p.isVisible('#newPass') && await p.isVisible('#mode-join') && await p.isVisible('#newList'));
     assert.deepEqual(await dups(), []);
     await p.click('#mode-join'); assert.ok(await p.isVisible('#joinInput') && await p.isVisible('#joinBtn'));
@@ -752,12 +752,12 @@ try {
     await p.fill('#newTitle', 'Lista dalla finestra'); await p.selectOption('#newKind', 'compiti'); await p.click('#newList');
     await p.waitForSelector('#listTitle'); assert.equal(await p.textContent('#listTitle'), 'Lista dalla finestra');
     assert.equal(await p.$eval('#sheet', e => e.hidden), true);
-    await p.click('#shareBtn'); const link2 = await p.textContent('#shareLink'); assert.match(link2, /#key=k1\./);
+    await p.click('#shareBtn'); link2 = await p.textContent('#shareLink'); assert.match(link2, /#key=k1\./);
     // con passphrase: il link ha solo il salt
     await p.click('#backBtn'); await p.click('#tab-new'); await sheetOpen(p);
     await p.fill('#newTitle', 'Lista con frase'); await p.fill('#newPass', 'frase finestra v4'); await p.click('#newList');
     await p.waitForSelector('#listTitle'); await p.click('#shareBtn');
-    const plink2 = await p.textContent('#shareLink'); assert.match(plink2, /#key=p1\./); assert.ok(!plink2.includes('frase'));
+    plink2 = await p.textContent('#shareLink'); assert.match(plink2, /#key=p1\./); assert.ok(!plink2.includes('frase'));
     // unisciti dalla finestra con la chiave di un'altra lista (il device I parte da zero)
     const I = await newDevice('I');
     await open(I);
@@ -877,6 +877,48 @@ try {
     await rp.click('#addClose');
     assert.equal(await rp.$eval('#sheet', e => e.hidden), true);
     await R.close();
+  });
+
+  await step('v4 giro 3: nessuna tessera selezionata in modo nuova lista/unisciti; pendingJoin azzerato alla chiusura; banner timer con i minuti reali', async () => {
+    const p = G.page;
+    await p.click('#nav-liste'); await p.click('#backBtn').catch(() => {}); await p.click('#nav-liste');
+    const tiles = () => p.evaluate(() => [...document.querySelectorAll('#addSheet .ty')].map(t => [t.dataset.type, t.getAttribute('aria-checked'), t.classList.contains('on')]));
+    const none = [['voce', 'false', false], ['evento', 'false', false], ['spesa', 'false', false], ['missione', 'false', false], ['promemoria', 'false', false], ['persona', 'false', false]];
+    await p.click('#tab-new'); await sheetOpen(p);
+    assert.deepEqual(await tiles(), none, 'nuova lista');
+    await p.click('#mode-join');
+    assert.deepEqual(await tiles(), none, 'unisciti');
+    await p.click('.ty[data-type=voce]');
+    assert.ok(await p.isVisible('#addName')); assert.equal(await p.getAttribute('.ty[data-type=voce]', 'aria-checked'), 'true');
+    await p.click('#mode-newlist'); assert.deepEqual(await tiles(), none);
+    await p.click('.ty[data-type=evento]'); assert.equal(await p.getAttribute('.ty.on', 'data-type'), 'evento');
+    await p.click('#addClose'); await sheetClosed(p);
+
+    // link con passphrase abbandonato: dopo la chiusura l'input «Link o chiave» torna modificabile
+    const J = await newDevice('J');
+    await open(J);
+    await J.page.goto(plink2);
+    await J.page.waitForSelector('#joinPass');
+    assert.equal(await J.page.getAttribute('#joinInput', 'readonly'), '');
+    await J.page.click('#addClose'); await sheetClosed(J.page);
+    await J.page.click('#nav-liste'); await J.page.click('#tab-new'); await sheetOpen(J.page);
+    await J.page.click('#mode-join');
+    assert.equal(await J.page.inputValue('#joinInput'), '');
+    assert.equal(await J.page.getAttribute('#joinInput', 'readonly'), null);
+    assert.equal(await J.page.$('#joinPass'), null);
+    await J.page.fill('#joinInput', link2); assert.equal(await J.page.inputValue('#joinInput'), link2);
+    await J.page.click('#joinBtn'); await J.page.waitForSelector('#listTitle');
+    await J.ctx.close();
+
+    // banner timer
+    await p.click('#nav-altro'); await p.click('#goRoutine');
+    await openSheet(p, '#timerOpen');
+    assert.equal(await p.textContent('#addTimerTxt'), 'Timer attivo: dura 30 minuti');
+    await p.fill('#addMins', '45'); assert.equal(await p.textContent('#addTimerTxt'), 'Timer attivo: dura 45 minuti');
+    await p.fill('#addMins', ''); assert.equal(await p.textContent('#addTimerTxt'), 'Timer attivo: scegli da 1 a 240 minuti');
+    await p.fill('#addMins', '300'); assert.equal(await p.textContent('#addTimerTxt'), 'Timer attivo: scegli da 1 a 240 minuti');
+    assert.ok(!/\bN minuti\b/.test(await p.textContent('#addSheet')));
+    await p.click('#addClose'); await sheetClosed(p);
   });
 
   await step('nessun errore JS/console durante i flussi', async () => {
