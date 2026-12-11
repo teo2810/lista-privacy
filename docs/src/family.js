@@ -261,6 +261,29 @@ export const ADD_TYPES = [
   { id: 'promemoria', label: 'Promemoria', icon: 'alarm' },
   { id: 'persona', label: 'Persona', icon: 'userPlus' },
 ];
+/** v7: griglia 2x4 della finestra «Aggiungi»: i 6 tipi + «Nuova lista» e «Unisciti» come tessere (niente link piccoli in fondo). */
+export const ADD_TILES = [
+  { id: 'voce', label: 'Voce lista', icon: 'checkSquare' },
+  { id: 'newlist', label: 'Nuova lista', icon: 'listPlus' },
+  { id: 'evento', label: 'Evento', icon: 'calCheck' },
+  { id: 'spesa', label: 'Spesa', icon: 'receipt' },
+  { id: 'missione', label: 'Missione', icon: 'star' },
+  { id: 'promemoria', label: 'Promemoria', icon: 'alarm' },
+  { id: 'persona', label: 'Persona', icon: 'userPlus' },
+  { id: 'join', label: 'Unisciti', icon: 'link' },
+];
+/** v7: modo preselezionato dal ＋: griglia Liste (nessuna lista aperta) -> «Nuova lista», altrimenti il tipo della schermata. */
+export function defaultAddMode(screen, listOpen = false) {
+  return screen === 'liste' && !listOpen ? 'newlist' : 'item';
+}
+/** v7: stack interno delle schede visitate per il tasto Indietro (max 20, niente doppioni consecutivi). */
+export const NAV_STACK_MAX = 20;
+export function pushNav(stack, s) {
+  if (stack[stack.length - 1] === s) return stack;
+  stack.push(s);
+  while (stack.length > NAV_STACK_MAX) stack.shift();
+  return stack;
+}
 /** Tipo preselezionato in base alla schermata da cui si apre la finestra. */
 export function defaultAddType(screen, listKind = '') {
   if (screen === 'liste') return listKind === 'premi' ? 'missione' : 'voce';

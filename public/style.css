@@ -515,3 +515,32 @@ input.field, select.field { height: 54px; min-height: 54px; border-radius: 20px;
   .ri .e { width: 38px; height: 38px; }
   .evbtn { padding: 0 10px; font-size: 13px; }
 }
+
+/* ===== v7 ===== */
+.types { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ty { height: 50px; min-height: 48px; flex-direction: row; justify-content: flex-start; gap: 9px; padding: 0 12px; border-radius: 18px; font-size: 14px; text-align: left; }
+.ty .e { display: grid; place-items: center; flex: none; }
+.ty .tl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ty.sp { background: #FFF4EA; }
+.ty.sp.on { background: #C9EFE0; }
+.sheet .win .lab { margin-top: 8px; }
+@container fr (max-width: 374px) { .ty { font-size: 13px; padding: 0 9px; gap: 7px; } }
+.ask[hidden] { display: none; }
+.ask { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; }
+.ask .dim { position: absolute; inset: 0; background: rgba(60,45,60,.32); }
+.askbox { position: relative; width: min(100%, 360px); background: #fff; border-radius: 30px; padding: 22px 20px 18px; box-shadow: 0 20px 60px rgba(60,40,60,.25); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.askic { width: 60px; height: 60px; border-radius: 20px; background: #FFD3C2; display: grid; place-items: center; }
+.askmsg { font-size: 19px; font-weight: 800; color: #2B2A33; text-align: center; line-height: 1.3; margin: 0; }
+.askrow { display: flex; gap: 10px; width: 100%; }
+.askbtn { flex: 1 1 0; min-height: 54px; border-radius: 20px; font-size: 17px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 6px; background: #F4EFEA; color: #3E3650; }
+.askbtn.stay { background: #C9EFE0; color: #1F4D38; }
+.askbtn.leave { background: #FDE3DA; color: #8A3F24; }
+.askbtn.danger2 { background: #FDE3DA; color: #8A3F24; }
+.wform .two .lab { font-size: 11.5px; letter-spacing: 0; }
+@media (max-height: 700px) {
+  .win { padding-bottom: 12px; }
+  .types { gap: 5px; }
+  .ty { height: 46px; min-height: 46px; }
+  .wform .hint { margin-top: 4px; }
+  .save { margin-top: 10px; height: 56px; min-height: 56px; }
+}

@@ -1,4 +1,4 @@
-// Liste Privacy v6 · organizzatore di famiglia. UI + orchestrazione.
+// Liste Privacy v7 · organizzatore di famiglia. UI + orchestrazione.
 // Struttura fissa: intestazione (icona della sezione · titolo · ＋ · impostazioni) + contenuto adattivo + navigazione a 5 voci (in basso o laterale).
 // Nessun innerHTML con dati utente (solo textContent) -> niente XSS da liste condivise.
 // Ogni lista (Spesa, Compiti, Premi, To-do, ...) e lo "spazio famiglia" (membri, calendario, spese, routine)
@@ -18,7 +18,7 @@ import {
   SCREEN_COLORS, KINDS, FAMILY_KIND, PALETTE, EXPENSE_CATS, catColor, personColor, initial,
   ymd, hhmm, parseYmd, addDays, daysBetween, cap, longDate, shortDay, relDays, monthGrid, MONTHS, WEEKDAYS,
   formatEuro, parseEuro, checkAmount, whoShown, ADD_TYPES, defaultAddType, buildAdd, timerBanner, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
-  NAV_SCREENS, routineProgress, buildExport, parseExport, importMessage, routineHistory, routineLast, whenLabel, shortDate,
+  NAV_SCREENS, ADD_TILES, defaultAddMode, pushNav, routineProgress, buildExport, parseExport, importMessage, routineHistory, routineLast, whenLabel, shortDate,
 } from './family.js';
 
 const $ = sel => document.querySelector(sel);
@@ -236,6 +236,7 @@ function showJoin() {
 }
 
 function go(s, id) {
+  if (s !== screen && !navBack) pushNav(navStack, screen);   // v7: scheda lasciata -> stack del tasto Indietro
   if (s !== screen) { formOpen = ''; formError = ''; routineHist = null; if (s === 'impostazioni') { prevScreen = screen; setView = ''; shareRoom = null; } }
   screen = s;
   if (id !== undefined) { currentId = id; shareOpen = false; premiEdit = false; }
@@ -774,7 +775,7 @@ function renderShare(wrap) {
       h('div', { class: 'shrow' },
         h('button', { class: 'linkbtn shshow', type: 'button', 'aria-expanded': String(open), onclick: () => { shareRoom = open ? null : l.id; render(); } }, open ? 'Nascondi link e chiave' : 'Mostra link e chiave'),
         fam ? null : h('button', { class: 'linkbtn danger shdel', type: 'button', onclick: async () => {
-          if (!confirm('Eliminare «' + title + '» da questo dispositivo? Le altre copie e il relay restano.')) return;
+          if (!(await askConfirm('Eliminare «' + title + '» da questo dispositivo? Le altre copie e il relay restano.', 'Rimuovi'))) return;
           await store.deleteList(l.id); lists.delete(l.id); keyCache.delete(l.id);
           if (currentId === l.id) currentId = null;
           render();
@@ -797,7 +798,7 @@ function renderPersone(wrap) {
     const c = PALETTE[m.color % PALETTE.length];
     ml.append(h('li', { class: 'sr mrow', 'data-who': m.name }, h('span', { class: 'a22 big ring', style: { background: c.bg, color: c.fg, '--pc': c.ring } }, initial(m.name)),
       h('span', { class: 'mid' }, h('span', { class: 'tx' }, m.name), h('span', { class: 'sb' }, m.kind === 'bambino' ? 'bambino' : 'adulto')),
-      h('button', { class: 'del', 'aria-label': 'Rimuovi ' + m.name, onclick: () => { if (confirm('Rimuovere ' + m.name + '?')) famMutate(setRec(m.id, { del: true })); } }, icon('x', { size: 16, width: 2.4 }))));
+      h('button', { class: 'del', 'aria-label': 'Rimuovi ' + m.name, onclick: async () => { if (await askConfirm('Rimuovere ' + m.name + '?', 'Rimuovi')) famMutate(setRec(m.id, { del: true })); } }, icon('x', { size: 16, width: 2.4 }))));
   }
   if (!fam.members.length) ml.append(h('li', { class: 'hint pad' }, 'Nessuna persona.'));
   wrap.append(h('section', { class: 'sg' }, h('h2', { class: 'sl' }, 'PERSONE'), ml,
@@ -844,7 +845,7 @@ async function importText(text) {
   return n;
 }
 async function wipeAll() {
-  if (!confirm('Rimuovere tutti i dati da questo telefono? Liste, famiglia e impostazioni vengono cancellate qui. Le copie sugli altri dispositivi restano.')) return;
+  if (!(await askConfirm('Rimuovere tutti i dati da questo telefono? Liste, famiglia e impostazioni vengono cancellate qui. Le copie sugli altri dispositivi restano.', 'Rimuovi'))) return;
   await store.clearAll();
   await store.setMeta('device', deviceId);
   lists.clear(); keyCache.clear(); timers.clear(); progPrev.clear();
@@ -943,10 +944,15 @@ function renderAdd() {
   const win = $('#addSheet'); if (!win || !add) return;
   const fam = family();
   const t = add.type;
-  const tileMode = t === 'voce' && add.mode !== 'item';          // nuova lista / unisciti: nessuna tessera selezionata
-  const types = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Cosa vuoi aggiungere?' }, ADD_TYPES.map(ty =>
-    h('button', { type: 'button', class: 'ty' + (ty.id === t && !tileMode ? ' on' : ''), role: 'radio', 'aria-checked': String(ty.id === t && !tileMode), 'data-type': ty.id,
-      onclick: () => { add.type = ty.id; add.mode = 'item'; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, icon(ty.icon, { size: 24 })), ty.label)));
+  const mode0 = t === 'voce' ? add.mode : 'item';
+  const sel = mode0 === 'item' ? t : mode0;                       // v7: tessera selezionata (tipo, oppure newlist/join)
+  // v7: 8 tessere 2x4; «Nuova lista» e «Unisciti» mantengono gli id storici mode-newlist / mode-join
+  const types = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Cosa vuoi aggiungere?' }, ADD_TILES.map(ty => {
+    const on = ty.id === sel, special = ty.id === 'newlist' || ty.id === 'join';
+    return h('button', { type: 'button', ...(special ? { id: 'mode-' + ty.id } : {}), class: 'ty' + (on ? ' on' : '') + (special ? ' sp' : ''), role: 'radio', 'aria-checked': String(on), 'data-type': ty.id,
+      onclick: () => { if (special) { add.type = 'voce'; add.mode = ty.id; notice = ''; } else { add.type = ty.id; add.mode = 'item'; } add.error = ''; renderAdd(); if (special) $('#addSheet input')?.focus({ preventScroll: true }); } },
+      h('span', { class: 'e', 'aria-hidden': 'true' }, icon(ty.icon, { size: 22 })), h('span', { class: 'tl' }, ty.label));
+  }));
   const two = [];
   const mode = t === 'voce' ? add.mode : 'item';
   if (mode === 'newlist') {
@@ -998,9 +1004,6 @@ function renderAdd() {
         onclick: () => { add.v.timer = !add.v.timer; add.error = ''; renderAdd(); } }, icon('timer', { size: 22, cls: 'e' }), h('span', { id: 'addTimerTxt' }, add.v.timer ? timerBanner(add.v.mins) : 'Rendilo un timer (durata in minuti)')) : null,
       mode === 'newlist' ? h('p', { class: 'hint' }, 'Senza passphrase viene generata una chiave casuale a 256 bit.') : null,
       people,
-      // v5: «Crea una nuova lista» e «Unisciti» raggiungibili da qualunque tipo (il ＋ è unico)
-      h('div', { class: 'modes' }, [['item', 'Aggiungi una voce'], ['newlist', 'Crea una nuova lista'], ['join', 'Unisciti con link o chiave']].filter(([m]) => m !== mode && (m !== 'item' || t === 'voce')).map(([m, label]) =>
-        h('button', { type: 'button', class: 'linkbtn', id: 'mode-' + m, onclick: () => { add.type = 'voce'; add.mode = m; add.error = ''; notice = ''; renderAdd(); $('#addSheet input')?.focus({ preventScroll: true }); } }, label))),
       add.error ? h('p', { id: mode === 'join' ? 'notice' : 'formError', class: 'err', role: 'alert' }, add.error) : null,
       h('button', { type: 'submit', id: mode === 'join' ? 'joinBtn' : mode === 'newlist' ? 'newList' : 'addSave', class: 'save' }, icon('check', { size: 22, width: 3.2, color: '#1F4D38' }), mode === 'join' ? 'Unisciti' : mode === 'newlist' ? 'Crea lista' : 'Salva')));
   if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
@@ -1051,6 +1054,7 @@ function addContext() {
   const type = defaultAddType(screen, kind);
   const preset = cur ? (kind === 'premi' ? { premi: cur.id, who: premiKid || '' } : { list: cur.id })
     : screen === 'calendario' ? { who: calWho, date: calSel || ymd(now()) } : {};
+  if (defaultAddMode(screen, !!cur) === 'newlist') preset.mode = 'newlist';   // v7: dalla griglia Liste il ＋ propone «Nuova lista»
   return { type, preset };
 }
 function updateNav() {
@@ -1090,12 +1094,116 @@ function render() {
   updateNav();
 }
 
+// ---- v7: tasto Indietro (gesto/pulsante Android, browser) --------------------------------
+// Cronologia con una sola guardia: [..precedente..] base(lp:'base') guardia(lp:'guard').
+// La navigazione interna NON aggiunge voci: vive in memoria (sotto-viste + stack delle schede).
+// Ogni Indietro consuma la guardia -> popstate -> l'app gestisce e, se resta, ri-arma la guardia con pushState.
+// URL sempre location.pathname + location.search + location.hash: #key= e il sottopercorso /lista-privacy/ restano intatti.
+const navStack = [];          // schede visitate prima di quella attuale
+let navBack = false;          // true mentre l'Indietro cambia scheda (non registra nello stack)
+let exitAsk = false;          // dialogo «Vuoi uscire da Liste Privacy?» aperto
+let leaving = false;          // uscita consentita: i popstate successivi non ri-armano
+let askDlg = null;            // { resolve, danger } dialogo di conferma in-app aperto
+const here = () => location.pathname + location.search + location.hash;
+
+function armHistory() {
+  history.replaceState({ lp: 'base' }, '', here());
+  history.pushState({ lp: 'guard' }, '', here());
+}
+function rearm() { if (!leaving && history.state?.lp !== 'guard') history.pushState({ lp: 'guard' }, '', here()); }
+
+/** Dialogo di conferma in-app (sostituisce window.confirm: così l'Indietro può chiuderlo). Risolve true/false. */
+function askConfirm(message, okLabel = 'Conferma') {
+  return new Promise(resolve => {
+    closeAsk(false);
+    askDlg = { resolve };
+    const root = $('#askRoot');
+    root.replaceChildren(
+      h('div', { class: 'dim', onclick: () => closeAsk(false) }),
+      h('div', { class: 'askbox', id: 'askDlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'askMsg' },
+        h('p', { class: 'askmsg', id: 'askMsg' }, message),
+        h('div', { class: 'askrow' },
+          h('button', { type: 'button', class: 'askbtn soft', id: 'askNo', onclick: () => closeAsk(false) }, 'Annulla'),
+          h('button', { type: 'button', class: 'askbtn danger2', id: 'askYes', onclick: () => closeAsk(true) }, okLabel))));
+    root.hidden = false;
+    $('#askNo').focus({ preventScroll: true });
+  });
+}
+function closeAsk(result) {
+  if (!askDlg) return;
+  const { resolve } = askDlg; askDlg = null;
+  const root = $('#askRoot'); root.hidden = true; root.replaceChildren();
+  resolve(result);
+}
+
+function showExit() {
+  exitAsk = true;
+  const root = $('#exitRoot');
+  root.replaceChildren(
+    h('div', { class: 'dim', onclick: stayInApp }),
+    h('div', { class: 'askbox exit', id: 'exitDlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'exitMsg' },
+      h('span', { class: 'askic', 'aria-hidden': 'true' }, icon('doorOut', { size: 30, color: '#8A3F24' })),
+      h('p', { class: 'askmsg', id: 'exitMsg' }, 'Vuoi uscire da Liste Privacy?'),
+      h('div', { class: 'askrow' },
+        h('button', { type: 'button', class: 'askbtn stay', id: 'exitStay', onclick: stayInApp }, 'Resta'),
+        h('button', { type: 'button', class: 'askbtn leave', id: 'exitLeave', onclick: leaveApp }, icon('doorOut', { size: 20 }), 'Esci'))));
+  root.hidden = false;
+  $('#exitStay').focus({ preventScroll: true });
+}
+function hideExit() {
+  exitAsk = false;
+  const root = $('#exitRoot'); root.hidden = true; root.replaceChildren();
+}
+function stayInApp() { hideExit(); rearm(); }
+/** Esci: siamo sulla guardia -> -2 supera base e torna alla pagina precedente (se esiste). */
+function leaveApp() { hideExit(); leaving = true; history.go(-2); }
+
+const addOpen = () => !!add && !$('#sheet').hidden;
+const settingsOpen = () => $('#settings').open;
+function subviewOpen() {
+  return (screen === 'liste' && !!currentId) || (screen === 'routine' && !!routineHist) || (screen === 'impostazioni' && !!setView);
+}
+function closeSubview() {
+  if (screen === 'liste' && currentId) { currentId = null; shareOpen = false; premiEdit = false; }
+  else if (screen === 'routine' && routineHist) routineHist = null;
+  else if (screen === 'impostazioni' && setView) { setView = ''; shareRoom = null; }
+  render(); app.scrollTop = 0;
+}
+
+function onPop(e) {
+  if (leaving) return;
+  // link #key= aperto nella stessa scheda: Chrome emette popstate (stato nullo) prima di hashchange. Non è un Indietro:
+  // la voce nuova diventa la guardia; se era già l'app, si torna sulla guardia precedente e la si scarta tornando avanti.
+  if (/key=/.test(location.hash)) { history.replaceState({ lp: 'guard' }, '', here()); return; }
+  // Ogni altro popstate è un Indietro: l'app ri-arma sempre con pushState, che cancella le voci «Avanti».
+  // 1. dialogo di uscita già aperto -> secondo Indietro: si esce (siamo sulla base, un passo ancora)
+  if (exitAsk) { hideExit(); leaving = true; history.back(); return; }
+  // 2. finestre/modali
+  if (askDlg) { closeAsk(false); rearm(); return; }
+  if (settingsOpen()) { $('#settings').close(); rearm(); return; }
+  if (addOpen()) { closeAdd(true); rearm(); return; }
+  // 3. sotto-viste
+  if (subviewOpen()) { closeSubview(); rearm(); return; }
+  // 4. Impostazioni o scheda diversa da Oggi -> scheda precedente visitata (o Oggi)
+  if (screen !== 'oggi') {
+    let prev = navStack.pop();
+    while (prev && prev === screen) prev = navStack.pop();
+    navBack = true;
+    try { go(prev && TITLES[prev] ? prev : 'oggi'); } finally { navBack = false; }
+    app.scrollTop = 0;
+    rearm(); return;
+  }
+  // 5. radice Oggi -> conferma di uscita
+  rearm();
+  showExit();
+}
+
 // ---- Avvio ---------------------------------------------------------------------
 
 async function handleHash() {
   const m = /key=([A-Za-z0-9_.-]+)/.exec(location.hash);
   if (!m) return;
-  history.replaceState(null, '', location.pathname + location.search);
+  history.replaceState({ lp: 'guard' }, '', location.pathname + location.search);   // v7: la voce resta la guardia
   await joinFromInput(m[1], '');
 }
 
@@ -1140,7 +1248,7 @@ async function init() {
   window.addEventListener('offline', () => setStatus('offline'));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(100); });
   window.addEventListener('hashchange', handleHash);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && add) closeAdd(); });
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (askDlg) closeAsk(false); else if (exitAsk) stayInApp(); else if (add) closeAdd(); });
   setInterval(() => { if (!document.hidden) syncAll(); }, 15000);
   setInterval(() => {
     // v6: un timer arrivato a zero conta come esecuzione nello storico
@@ -1157,6 +1265,10 @@ async function init() {
   setStatus(relayUrl ? 'ok' : 'local');
   render();
   await handleHash();
+  armHistory();
+  window.addEventListener('popstate', onPop);
+  // ritorno dalla cache (Avanti dopo essere usciti): ri-arma la guardia
+  window.addEventListener('pageshow', e => { if (e.persisted) { leaving = false; hideExit(); if (history.state?.lp === 'guard') return; if (history.state?.lp === 'base') rearm(); else armHistory(); } });
   if (relayUrl) scheduleSync(100);
   document.documentElement.dataset.ready = '1';
 }

@@ -450,8 +450,8 @@ try {
     await openSettings(G.page); assert.deepEqual(await dups(G.page), []);
   });
 
-  await step('v5: ＋ apre la finestra «Aggiungi» (goccia 700 ms dal ＋) col tipo della schermata: Oggi/Liste voce, Calendario evento, Routine promemoria, Spese spesa, Premi missione', async () => {
-    const cases = [['oggi', 'voce', ['addQty', 'addList']], ['liste', 'voce', ['addQty', 'addList']], ['calendario', 'evento', ['addDate', 'addTime']], ['routine', 'promemoria', ['addDate', 'addTime']], ['spese', 'spesa', ['addAmount', 'addCat']]];
+  await step('v5: ＋ apre la finestra «Aggiungi» (goccia 700 ms dal ＋) col tipo della schermata: Oggi voce, griglia Liste «Nuova lista» (v7), Calendario evento, Routine promemoria, Spese spesa, Premi missione', async () => {
+    const cases = [['oggi', 'voce', ['addQty', 'addList']], ['liste', 'newlist', ['newTitle', 'newKind']], ['calendario', 'evento', ['addDate', 'addTime']], ['routine', 'promemoria', ['addDate', 'addTime']], ['spese', 'spesa', ['addAmount', 'addCat']]];
     for (const [s, type, fields] of cases) {
       await G.page.click('#nav-' + s);
       await G.page.click('#addTop');
@@ -460,9 +460,9 @@ try {
       assert.ok(anim.from && Math.abs(anim.from[0] - anim.o[0]) < 1 && Math.abs(anim.from[1] - anim.o[1]) < 1, 'goccia dal ＋ ' + JSON.stringify(anim));
       await sheetOpen(G.page);
       const r = await G.page.evaluate(() => ({ tiles: [...document.querySelectorAll('#addSheet .ty')].map(t => t.dataset.type), on: document.querySelector('.ty.on')?.dataset.type, ids: [...document.querySelectorAll('#addSheet input[id], #addSheet select[id]')].map(e => e.id), inert: document.querySelector('#app').inert && document.querySelector('#hd').inert }));
-      assert.deepEqual(r.tiles, ['voce', 'evento', 'spesa', 'missione', 'promemoria', 'persona']);
+      assert.deepEqual(r.tiles, ['voce', 'newlist', 'evento', 'spesa', 'missione', 'promemoria', 'persona', 'join']);
       assert.equal(r.on, type, s);
-      for (const f of ['addName', ...fields]) assert.ok(r.ids.includes(f), f + ' in ' + type);
+      for (const f of [...(type === 'newlist' ? [] : ['addName']), ...fields]) assert.ok(r.ids.includes(f), f + ' in ' + type);
       assert.equal(r.inert, true);
       await G.page.click('#addClose');
       assert.ok((await G.page.evaluate(() => document.getAnimations().map(a => a.effect.getTiming().duration))).includes(550));
@@ -733,8 +733,8 @@ try {
     await M.page.click('#nav-liste'); assert.ok((await M.page.$$('.ltile')).length >= 6);
     await M.page.click('#nav-calendario'); assert.ok((await M.page.textContent('#agenda')).includes('Piscina') || (await M.page.textContent('#agenda')).length > 0);
     await openSettings(M.page);
-    M.page.once('dialog', dl2 => dl2.accept());
-    await M.page.click('#wipeBtn');
+    await M.page.click('#wipeBtn'); await M.page.waitForSelector('#askDlg');   // v7: conferma in-app
+    await M.page.click('#askYes');
     await M.page.waitForSelector('#demoBtnHome');
     await reload(M); await M.page.click('#nav-liste'); assert.equal((await M.page.$$('.ltile')).length, 0);
     await M.ctx.close();
@@ -886,11 +886,13 @@ try {
 
   await step('v4 giro 2/3 in v5: nuova lista (con passphrase) e unisciti dalla finestra; nessuna tessera selezionata in nuova lista/unisciti; pendingJoin azzerato alla chiusura', async () => {
     const p = G.page;
-    const none = [['voce', 'false', false], ['evento', 'false', false], ['spesa', 'false', false], ['missione', 'false', false], ['promemoria', 'false', false], ['persona', 'false', false]];
+    // v7: 8 tessere (2x4); in «Nuova lista»/«Unisciti» è selezionata la tessera corrispondente, nessun tipo di contenuto
+    const sel8 = on => [['voce', 'false'], ['newlist', 'false'], ['evento', 'false'], ['spesa', 'false'], ['missione', 'false'], ['promemoria', 'false'], ['persona', 'false'], ['join', 'false']].map(([t, c]) => [t, t === on ? 'true' : c, t === on]);
+    const none = sel8('newlist');
     const tiles = () => p.evaluate(() => [...document.querySelectorAll('#addSheet .ty')].map(t => [t.dataset.type, t.getAttribute('aria-checked'), t.classList.contains('on')]));
     await p.click('#nav-liste'); await newListSheet(p);
     assert.deepEqual(await tiles(), none);
-    await p.click('#mode-join'); assert.deepEqual(await tiles(), none);
+    await p.click('#mode-join'); assert.deepEqual(await tiles(), sel8('join'));
     await p.click('#mode-newlist');
     await p.fill('#newTitle', 'Lista dalla finestra'); await p.selectOption('#newKind', 'compiti'); await p.click('#newList');
     await p.waitForSelector('#listTitle'); assert.equal(await p.textContent('#listTitle'), 'Lista dalla finestra');
@@ -902,7 +904,7 @@ try {
     const I = await newDevice('I');
     await open(I);
     await openSettings(I.page); await I.page.click('#rowShare'); await I.page.click('#joinOpen'); await sheetOpen(I.page);
-    assert.deepEqual(await I.page.evaluate(() => document.querySelectorAll('#addSheet .ty.on').length), 0);
+    assert.deepEqual(await I.page.evaluate(() => [...document.querySelectorAll('#addSheet .ty.on')].map(t => t.dataset.type)), ['join']);
     await I.page.fill('#joinInput', 'k1.short'); await I.page.click('#joinBtn');
     assert.equal(await I.page.textContent('#notice'), 'Chiave non valida');
     await I.page.fill('#joinInput', link2); await I.page.click('#joinBtn');
@@ -993,6 +995,134 @@ try {
     assert.ok(statusOf.length > 5 && statusOf.every(s => s === 200), 'stati ' + statusOf);
     assert.ok(!wire.some(w => w.device === 'S' && w.url.startsWith(WEB_URL) && !w.url.startsWith(base)), 'richiesta fuori dal sottopercorso');
     await S.ctx.close();
+  });
+
+  await step('v7: «Aggiungi» 2x4 con tessere Nuova lista/Unisciti (niente link in fondo), preselezione griglia Liste vs dentro lista, Salva/Crea raggiungibile a 390x844 e 360x640', async () => {
+    const V = await newDevice('V7a');
+    const p = V.page;
+    await p.setViewportSize({ width: 390, height: 844 });
+    await open(V);
+    await p.click('#demoBtnHome'); await p.waitForSelector('#cards');
+    const tiles = () => p.evaluate(() => [...document.querySelectorAll('#addSheet .ty')].map(t => t.textContent.trim()));
+    const on = () => p.evaluate(() => [...document.querySelectorAll('#addSheet .ty.on')].map(t => t.dataset.type));
+    const order = ['Voce lista', 'Nuova lista', 'Evento', 'Spesa', 'Missione', 'Promemoria', 'Persona', 'Unisciti'];
+    const saveVisible = async label => {
+      await p.$eval('#addSheet', e => { e.scrollTop = e.scrollHeight; });
+      const r = await p.evaluate(() => { const b = document.querySelector('#addForm2 .save').getBoundingClientRect(), w = document.querySelector('#addSheet').getBoundingClientRect(); return { bt: b.top, bb: b.bottom, wt: w.top, wb: w.bottom, vh: innerHeight, cols: getComputedStyle(document.querySelector('#addSheet .types')).gridTemplateColumns.split(' ').length }; });
+      assert.ok(r.bt >= r.wt - 1 && r.bb <= r.wb + 1 && r.bb <= r.vh && r.bt >= 0, label + ' tasto tagliato ' + JSON.stringify(r));
+      assert.equal(r.cols, 2, label);
+    };
+    for (const [w, hh] of [[390, 844], [360, 640]]) {
+      await p.setViewportSize({ width: w, height: hh });
+      await p.click('#nav-liste');
+      if (await p.$('#listTitle')) { await p.goBack(); await p.waitForFunction(() => !document.querySelector('#listTitle')); }
+      await openSheet(p, '#addTop');
+      assert.deepEqual(await tiles(), order);
+      assert.equal(await p.$('#addSheet .modes, #addSheet .linkbtn'), null, 'link piccoli ancora presenti');
+      assert.equal(await p.$$eval('#addSheet .ty svg[data-icon]', s => s.length), 8);
+      assert.deepEqual(await on(), ['newlist']);
+      await p.waitForSelector('#newTitle');
+      assert.equal((await p.textContent('#newList')).trim(), 'Crea lista');
+      await p.$eval('#addSheet', e => { e.scrollTop = 0; });
+      const r0 = await p.evaluate(() => { const b = document.querySelector('#newList').getBoundingClientRect(); return b.bottom <= innerHeight && b.top >= 0; });
+      assert.ok(r0, w + 'x' + hh + ': Crea lista non visibile senza scorrere');
+      for (const t of ['voce', 'evento', 'spesa', 'missione', 'promemoria', 'persona', 'join', 'newlist']) { await p.click('#addSheet .ty[data-type=' + t + ']'); assert.deepEqual(await on(), [t]); await saveVisible(w + 'x' + hh + ' ' + t); }
+      await p.fill('#newTitle', 'Lista v7 ' + w);
+      await p.click('#newList'); await sheetClosed(p);
+      await p.waitForSelector('#listTitle'); assert.equal(await p.textContent('#listTitle'), 'Lista v7 ' + w);
+      // dentro una lista aperta: Voce lista preselezionata, con quella lista nel form
+      await openSheet(p, '#addTop');
+      assert.deepEqual(await on(), ['voce']);
+      assert.equal(await p.$eval('#addList', s => s.options[s.selectedIndex].textContent), 'Lista v7 ' + w);
+      await saveVisible(w + 'x' + hh + ' dentro lista');
+      await p.fill('#addName', 'Voce v7'); await p.click('#addSave'); await sheetClosed(p);
+      await waitFor(async () => (await p.textContent('#items')).includes('Voce v7'), 'voce aggiunta');
+      // altre preselezioni invariate
+      await p.click('#nav-calendario'); await openSheet(p, '#addTop'); assert.deepEqual(await on(), ['evento']); await p.click('#addClose'); await sheetClosed(p);
+      await p.click('#nav-spese'); await openSheet(p, '#addTop'); assert.deepEqual(await on(), ['spesa']); await p.click('#addClose'); await sheetClosed(p);
+      await p.click('#nav-routine'); await openSheet(p, '#addTop'); assert.deepEqual(await on(), ['promemoria']); await p.click('#addClose'); await sheetClosed(p);
+    }
+    await V.ctx.close();
+  });
+
+  await step('v7: tasto Indietro (popstate): modale -> sotto-vista -> scheda precedente -> Oggi -> dialogo uscita; Resta; doppio Indietro esce; #key= intatto', async () => {
+    const V = await newDevice('V7b');
+    const p = V.page;
+    await p.setViewportSize({ width: 390, height: 844 });
+    const base = WEB_URL + '/lista-privacy/';
+    const fuori = ctx => ctx.route(WEB_URL + '/fuori', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>fuori</p>' }));
+    const route = ctx => ctx.route(base + '**', async route => { const u = new URL(route.request().url()); const rel = u.pathname.slice('/lista-privacy'.length) || '/'; const r = await fetch(WEB_URL + rel); await route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) }); });
+    await route(V.ctx);
+    await fuori(V.ctx);
+    await p.goto(WEB_URL + '/fuori'); await p.goto(base); await p.waitForSelector('html[data-ready="1"]');
+    assert.equal(new URL(p.url()).pathname, '/lista-privacy/');
+    await p.click('#demoBtnHome'); await p.waitForSelector('#cards');
+    const scr = () => p.getAttribute('html', 'data-screen');
+    const back = async () => { await p.goBack(); await p.waitForTimeout(250); };
+    const exitOpen = () => p.$eval('#exitRoot', e => !e.hidden);
+    const len0 = await p.evaluate(() => history.length);
+    // Oggi -> Liste -> lista aperta -> Aggiungi
+    await p.click('#nav-liste'); await p.click('.ltile[data-id] >> nth=0'); await p.waitForSelector('#listTitle');
+    await openSheet(p, '#addTop');
+    await back(); await sheetClosed(p); assert.ok(await p.$('#listTitle'), 'lista ancora aperta dopo chiusura modale'); assert.equal(p.url(), base);
+    await back(); assert.equal(await p.$('#listTitle'), null); assert.equal(await scr(), 'liste'); assert.ok(await p.$('.ltile'));
+    // storico routine
+    await p.click('#nav-routine'); await p.click('#routines li.ri .rmain'); await p.waitForSelector('#histList');
+    await back(); assert.equal(await p.$('#histList'), null); assert.equal(await scr(), 'routine');
+    // sotto-pannello Impostazioni + conferma in-app
+    await p.click('#setBtn'); await p.click('#rowShare'); await p.waitForSelector('#setBack');
+    await back(); assert.equal(await p.$('#setBack'), null); assert.equal(await scr(), 'impostazioni');
+    await p.click('#rowPeople'); await p.click('#members li[data-who] .del >> nth=0'); await p.waitForSelector('#askDlg');
+    const people = (await p.$$('#members li[data-who]')).length;
+    await back(); assert.equal(await p.$('#askDlg'), null); assert.equal((await p.$$('#members li[data-who]')).length, people);
+    await back(); assert.equal(await p.$('#setBack'), null); assert.ok(await p.$('#rowShare'));
+    // schede precedenti
+    await back(); assert.equal(await scr(), 'routine');
+    await back(); assert.equal(await scr(), 'liste');
+    await back(); assert.equal(await scr(), 'oggi');
+    assert.equal(await exitOpen(), false);
+    assert.equal(await p.evaluate(() => history.length), len0, 'la navigazione interna non deve aggiungere voci');
+    // radice: dialogo di uscita
+    await back(); assert.equal(await exitOpen(), true); assert.equal(await scr(), 'oggi');
+    assert.equal(await p.textContent('#exitMsg'), 'Vuoi uscire da Liste Privacy?');
+    assert.equal((await p.textContent('#exitStay')).trim(), 'Resta'); assert.equal((await p.textContent('#exitLeave')).trim(), 'Esci');
+    await p.click('#exitStay'); assert.equal(await exitOpen(), false); assert.equal(await scr(), 'oggi'); assert.equal(p.url(), base);
+    await back(); assert.equal(await exitOpen(), true);
+    await back(); await p.waitForURL(WEB_URL + '/fuori');           // secondo Indietro con dialogo aperto: esce
+    // Esci con il pulsante
+    await p.goForward(); await p.waitForSelector('html[data-ready="1"]'); await p.waitForTimeout(300);
+    assert.equal(new URL(p.url()).pathname, '/lista-privacy/');
+    assert.equal(await scr(), 'oggi');
+    await back();
+    if (!(await exitOpen())) await back();
+    await p.waitForSelector('#exitDlg');
+    await p.click('#exitLeave'); await p.waitForURL(WEB_URL + '/fuori');
+    await V.ctx.close();
+
+    // #key= sotto /lista-privacy/: unione dal link, frammento rimosso, percorso conservato, Indietro gestito
+    const K = await newDevice('V7k');
+    const kp = K.page;
+    await route(K.ctx);
+    await fuori(K.ctx);
+    const src = link.replace(/^http:\/\/localhost:\d+\//, base);
+    assert.match(src, /\/lista-privacy\/#key=k1\./);
+    await kp.goto(WEB_URL + '/fuori'); await kp.goto(src); await kp.waitForSelector('html[data-ready="1"]');
+    await kp.waitForSelector('#listTitle');   // titolo arriva col sync: qui conta che il link #key= abbia unito la lista
+    assert.equal(kp.url(), base);
+    await kp.goBack(); await kp.waitForTimeout(250);
+    assert.equal(kp.url(), base, 'Indietro dentro la lista unita non esce'); assert.equal(await kp.$('#listTitle'), null);
+    assert.equal(await kp.getAttribute('html', 'data-screen'), 'liste');
+    await K.ctx.close();
+    // link con passphrase: la finestra Unisciti resta aperta e l'Indietro la chiude senza uscire
+    const K2 = await newDevice('V7p');
+    await open(K2);
+    await K2.page.goto(plink2); await K2.page.waitForSelector('#joinPass');
+    assert.equal(new URL(K2.page.url()).hash, '');
+    const before = K2.page.url();
+    await K2.page.goBack(); await K2.page.waitForTimeout(250);
+    await sheetClosed(K2.page);
+    assert.equal(K2.page.url(), before);
+    await K2.ctx.close();
   });
 
   await step('nessun errore JS/console durante i flussi', async () => {
