@@ -135,7 +135,7 @@ Serve un account Cloudflare gratuito e `npx wrangler login` (oppure `CLOUDFLARE_
 ## v4 (bozza)
 - Animazioni più lente (MOTION in src/liquid.js, variabili --t-* in style.css): indicatore liquido 750 ms, finestra «Aggiungi» 700/550 ms, cambio schermata 450 ms, barra 550 ms, spunta missione 400 ms; prefers-reduced-motion le disattiva.
 - Liste: griglia 2 colonne di schede grandi (icona, nome 22 px, conteggio, avatar con anello), ultima scheda «Nuova lista» (crea/unisciti).
-- Oggi, Liste e Calendario senza scroll a 390x844 (verificato anche a 360 e 320).
-- Finestra «Aggiungi» comune per tutti i «+»: Voce lista, Evento, Spesa, Missione, Promemoria, Persona (logica pura in buildAdd, src/family.js).
+- Oggi, Liste e Calendario senza scroll a 390x844 (verificato anche a larghezza 360 e 320, sempre con altezza 844). Su schermi più bassi di 844 px gli schermi possono scorrere.
+- Finestra «Aggiungi» comune per tutti i «+» (con apertura liquida): Voce lista, Evento, Spesa, Missione, Promemoria, Persona (logica pura in buildAdd, src/family.js). «Nuova lista» e «Unisciti con link o chiave» sono modi della tessera «Voce lista» (link dentro la finestra, con passphrase come prima); il timer è un Promemoria con l'interruttore «Timer» (minuti + persona). Il campo rapido dentro una lista aperta resta un invio veloce (icona di spunta).
 - Colore persona: Mamma #E89A78, Papà #7FA9DC, Lia #E0B53A, Nico #7FC496 (anelli, filtri Calendario, eventi tinti con pillola).
 - Screenshot e misure: npm run build && node scripts/screens.mjs <cartella>.

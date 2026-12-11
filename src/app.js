@@ -31,11 +31,10 @@ let demoLoaded = false;
 
 // stato UI (solo in memoria)
 let screen = 'oggi';          // oggi | liste | calendario | spese | routine | altro
-let currentId = null;         // lista aperta in "Liste" (null = griglia, 'new' = crea/unisciti)
+let currentId = null;         // lista aperta in "Liste" (null = griglia)
 let shareOpen = false;
 let notice = '';
 let pendingJoin = null;       // { token, salt } in attesa di passphrase
-let newKind = 'lista';
 let premiKid = null;
 let premiEdit = false;
 let calMonth = null;          // { y, m }
@@ -181,6 +180,7 @@ async function createRoom({ title, passphrase = '', kind = 'lista' }) {
 
 async function createList(title, passphrase, kind) {
   const id = await createRoom({ title, passphrase, kind });
+  closeAdd(true);
   openList(id);
   scheduleSync(100);
 }
@@ -201,6 +201,7 @@ async function joinWithSecret(secret, kind, saltB64) {
     await persist({ ...newListRecord({ id: roomId, secret: b64uEncode(secret), kind, salt: saltB64, title: '' }), joined: true, syncChecked: false });
   }
   pendingJoin = null; notice = '';
+  closeAdd(true);
   openList(roomId);
   scheduleSync(100);
 }
@@ -209,13 +210,20 @@ async function joinFromInput(input, passphrase) {
   try {
     const p = parseKeyToken(extractKeyToken(input));
     if (p.type === 'key') return await joinWithSecret(p.secret, 'key', null);
-    if (!passphrase) { pendingJoin = { token: input, salt: p.salt }; notice = ''; go('liste', 'new'); return; }
+    if (!passphrase) { pendingJoin = { token: input, salt: p.salt }; notice = ''; showJoin(); return; }
     const secret = await secretFromPassphrase(passphrase, p.salt);
     return await joinWithSecret(secret, 'passphrase', b64uEncode(p.salt));
   } catch {
     notice = 'Chiave non valida';
-    go('liste', 'new');
+    showJoin();
   }
+}
+// «Unisciti» vive nella finestra «Aggiungi» (modo join): la mostra, anche quando arriva da un link #key=
+function showJoin() {
+  if (add && !$('#sheet').hidden) { add.mode = 'join'; add.error = notice; if (pendingJoin) add.v.join = pendingJoin.token; renderAdd(); $('#joinPass')?.focus(); return; }
+  go('liste', null);
+  openAdd('voce', null, { mode: 'join', join: pendingJoin ? pendingJoin.token : '' });
+  add.error = notice; renderAdd(); $('#joinPass')?.focus();
 }
 
 function go(s, id) {
@@ -263,11 +271,6 @@ function whoOptions(members, sel = '', none = 'Nessuno') {
   return [h('option', { value: '' }, none), ...members.map(m => { const o = h('option', { value: m.name }, m.name); if (m.name === sel) o.selected = true; return o; })];
 }
 const field = (label, input) => h('label', { class: 'fl' }, h('span', { class: 'fll' }, label), input);
-function openForm(key, label) {
-  return h('button', { id: key + 'Open', class: 'addopen', onclick: () => { formOpen = formOpen === key ? '' : key; formError = ''; render(); } },
-    icon(formOpen === key ? 'x' : 'plus', { size: 18, width: 2.6 }), formOpen === key ? 'Chiudi' : label);
-}
-
 function shareCard(l, p = '', title = 'Condividi cifrata') {
   const token = l.kind === 'passphrase' ? encodePassphraseToken(b64uDecode(l.salt)) : encodeKeyToken(b64uDecode(l.secret));
   const link = buildShareLink(location.origin + location.pathname, token);
@@ -352,7 +355,7 @@ function renderOggi() {
       h('h2', {}, 'Benvenuti!'),
       h('p', {}, 'Tutto resta su questo dispositivo, cifrato quando lo condividi. Crea la prima lista oppure prova l\'app con una famiglia di esempio.'),
       h('div', { class: 'btnrow' },
-        h('button', { id: 'startNew', onclick: () => go('liste', 'new') }, 'Crea una lista'),
+        h('button', { id: 'startNew', onclick: e => openAdd('voce', e.currentTarget, { mode: 'newlist' }) }, 'Crea una lista'),
         h('button', { id: 'demoBtnHome', class: 'soft', onclick: () => loadDemo() }, 'Prova con dati demo'))));
   }
 
@@ -430,15 +433,14 @@ function tileCount(l) {
 }
 function renderListe() {
   const ul = userLists();
-  if (currentId && currentId !== 'new' && (!lists.has(currentId) || isFamily(lists.get(currentId)))) currentId = null;
+  if (currentId && (!lists.has(currentId) || isFamily(lists.get(currentId)))) currentId = null;
   const wrap = h('div', { class: 'screen s-liste' });
-  const cur = currentId && currentId !== 'new' ? lists.get(currentId) : null;
+  const cur = currentId ? lists.get(currentId) : null;
   // «+» nell'intestazione: apre la finestra «Aggiungi» (Voce lista, o Missione se la lista aperta è Premi)
   const addBtn = plusBtn('addTop', 'Aggiungi', () => defaultAddType('liste', cur ? listKind(cur) : ''), () => cur ? (listKind(cur) === 'premi' ? { premi: cur.id, who: premiKid || '' } : { list: cur.id }) : {});
   wrap.append(topBar({ back: { id: 'backBtn', fn: () => (currentId ? go('liste', null) : go('oggi')) }, title: 'Le mie ', bold: 'liste',
     sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill(), extra: addBtn }));
   if (cur) { wrap.append(listKind(cur) === 'premi' ? renderPremi(cur) : renderList(cur)); return wrap; }
-  if (currentId === 'new') { wrap.append(renderNew()); return wrap; }
   // griglia 2 colonne di schede grandi: icona, nome 22 px, conteggio, avatar con anello del colore persona
   const members = family().members;
   const grid = h('div', { class: 'lgrid', id: 'listGrid' });
@@ -451,7 +453,7 @@ function renderListe() {
       h('span', { class: 'tc' }, tileCount(l)),
       h('span', { class: 'avs' }, listParticipants(l).map(w => avatar(w, members, 'a')))));
   }
-  grid.append(h('button', { id: 'tab-new', class: 'ltile newtile', 'aria-label': 'Nuova lista', onclick: () => go('liste', 'new') },
+  grid.append(h('button', { id: 'tab-new', class: 'ltile newtile', 'aria-label': 'Nuova lista', onclick: e => openAdd('voce', e.currentTarget, { mode: 'newlist' }) },
     h('span', { class: 'ti', 'aria-hidden': 'true' }, icon('plus', { size: 28, width: 3, color: '#6A5A86' })), h('span', { class: 'tn' }, 'Nuova lista')));
   wrap.append(grid);
   return wrap;
@@ -509,7 +511,7 @@ function addRow(placeholder, onAdd) {
     onAdd(text);
     $('#addInput')?.focus();
   } }, h('input', { id: 'addInput', class: 'addin', type: 'text', maxlength: '500', autocomplete: 'off', placeholder, 'aria-label': placeholder }),
-  h('button', { id: 'addBtn', class: 'addb', type: 'submit', 'aria-label': 'Aggiungi' }, icon('plus', { size: 22, width: 2.8, color: '#6B3320' })));
+  h('button', { id: 'addBtn', class: 'addb', type: 'submit', 'aria-label': 'Aggiungi' }, icon('check', { size: 22, width: 3, color: '#6B3320' })));
 }
 
 const KIC = ['#DCEBFC', '#FFE3D3', '#E4DDF8', '#CDEFD9', '#FFF1B8', '#F8DCE6'];
@@ -568,36 +570,6 @@ function renderPremi(l) {
       h('button', { type: 'submit' }, 'Salva premio')));
   }
   wrap.append(shareCard(l));
-  return wrap;
-}
-
-function renderNew() {
-  const wrap = h('div', { class: 'newwrap' });
-  const chips = h('div', { class: 'kchips', role: 'radiogroup', 'aria-label': 'Tipo di lista' });
-  for (const [k, v] of Object.entries(KINDS)) {
-    chips.append(h('button', { type: 'button', class: 'kchip k-' + k + (newKind === k ? ' on' : ''), role: 'radio', 'aria-checked': String(newKind === k), 'data-kind': k, onclick: () => { newKind = k; render(); } }, v.label));
-  }
-  wrap.append(h('form', { id: 'newForm', class: 'card formcard', onsubmit: e => {
-    e.preventDefault();
-    const title = $('#newTitle').value.trim() || (newKind === 'lista' ? 'Nuova lista' : KINDS[newKind].label);
-    createList(title, $('#newPass').value, newKind);
-  } },
-    h('h2', {}, 'Nuova lista'), chips,
-    field('Nome', h('input', { id: 'newTitle', type: 'text', maxlength: '80', autocomplete: 'off', placeholder: KINDS[newKind].label })),
-    field('Passphrase (facoltativa)', h('input', { id: 'newPass', type: 'password', autocomplete: 'new-password' })),
-    h('p', { class: 'hint' }, 'Senza passphrase viene generata una chiave casuale a 256 bit.'),
-    h('button', { id: 'newList', type: 'submit' }, 'Crea lista')));
-
-  const joinForm = h('form', { id: 'joinForm', class: 'card formcard', onsubmit: e => {
-    e.preventDefault();
-    joinFromInput(pendingJoin ? pendingJoin.token : $('#joinInput').value, pendingJoin ? $('#joinPass').value : '');
-  } },
-    h('h2', {}, 'Unisciti a una lista'),
-    field('Link o chiave', h('input', { id: 'joinInput', type: 'text', autocomplete: 'off', value: pendingJoin ? pendingJoin.token : '' })));
-  if (pendingJoin) joinForm.append(field('Passphrase', h('input', { id: 'joinPass', type: 'password', autocomplete: 'current-password' })));
-  joinForm.append(h('button', { id: 'joinBtn', type: 'submit' }, 'Unisciti'));
-  if (notice) joinForm.append(h('p', { id: 'notice', class: 'err' }, notice));
-  wrap.append(joinForm);
   return wrap;
 }
 
@@ -721,22 +693,7 @@ function renderRoutine() {
   if (!fam.routines.length) ul.append(h('li', { class: 'hint' }, 'Nessuna routine. Aggiungine una qui sotto.'));
   wrap.append(ul);
   wrap.append(h('button', { id: 'routineOpen', class: 'addopen', onclick: e => openAdd('promemoria', e.currentTarget) }, icon('plus', { size: 18, width: 2.6 }), 'Nuovo promemoria'));
-  wrap.append(openForm('routine', 'Nuovo timer'));
-  if (formOpen === 'routine') {
-    wrap.append(h('form', { id: 'routineForm', class: 'card formcard', onsubmit: e => {
-      e.preventDefault();
-      const text = $('#rtText').value.trim(); if (!text) { formError = 'Inserisci un nome.'; render(); return; }
-      const kind = $('#rtKind').value;
-      formOpen = ''; formError = '';
-      famMutate(setRec('r_' + nextId(), { text, time: $('#rtTime').value || '', who: $('#rtWho').value, kind, mins: kind === 'timer' ? Number($('#rtMins').value) || 30 : 0, icon: kind === 'timer' ? '⏱️' : '🔔' }));
-    } },
-      field('Nome', h('input', { id: 'rtText', type: 'text', maxlength: '120', autocomplete: 'off' })),
-      h('div', { class: 'two' }, field('Ora', h('input', { id: 'rtTime', type: 'time' })),
-        field('Tipo', h('select', { id: 'rtKind' }, h('option', { value: 'timer' }, 'Timer'), h('option', { value: 'promemoria' }, 'Promemoria')))),
-      h('div', { class: 'two' }, field('Persona', h('select', { id: 'rtWho' }, whoOptions(fam.members))), field('Minuti (timer)', h('input', { id: 'rtMins', type: 'number', min: '1', max: '240', value: '30' }))),
-      formError ? h('p', { class: 'err' }, formError) : null,
-      h('button', { id: 'rtSave', type: 'submit' }, 'Salva routine')));
-  }
+  wrap.append(h('button', { id: 'timerOpen', class: 'addopen', onclick: e => openAdd('promemoria', e.currentTarget, { timer: true }) }, icon('plus', { size: 18, width: 2.6 }), 'Nuovo timer'));
   return wrap;
 }
 
@@ -796,12 +753,14 @@ const listOpts = kindFilter => userLists().filter(kindFilter);
 
 function openAdd(type, originEl, preset = {}) {
   const ul = userLists();
-  const cur = screen === 'liste' && currentId && currentId !== 'new' ? lists.get(currentId) : null;
+  const cur = screen === 'liste' && currentId ? lists.get(currentId) : null;
   const vlist = preset.list || (cur && listKind(cur) !== 'premi' ? cur.id : (ul.find(l => listKind(l) === 'spesa') || ul.find(l => listKind(l) !== 'premi'))?.id) || '';
   const vpremi = preset.premi || (cur && listKind(cur) === 'premi' ? cur.id : ul.find(l => listKind(l) === 'premi')?.id) || '';
-  add = { type, error: '', origin: originEl?.getBoundingClientRect?.() || null,
-    v: { name: '', qty: '', list: vlist, premi: vpremi, date: preset.date || ymd(now()), time: '', amount: '', cat: EXPENSE_CATS[0].id, stars: '1', color: null, role: 'adulto', who: preset.who || '' } };
+  const reopen = !!add && !$('#sheet').hidden;
+  add = { type, mode: preset.mode || 'item', error: '', origin: originEl?.getBoundingClientRect?.() || (reopen ? add.origin : null),
+    v: { timer: !!preset.timer, mins: '30', kind: 'lista', pass: '', join: preset.join || '', joinPass: '', name: '', qty: '', list: vlist, premi: vpremi, date: preset.date || ymd(now()), time: '', amount: '', cat: EXPENSE_CATS[0].id, stars: '1', color: null, role: 'adulto', who: preset.who || '' } };
   const root = $('#sheet');
+  if (reopen) { renderAdd(); return; }
   root.replaceChildren();
   const dim = h('div', { class: 'dim', onclick: () => closeAdd() });
   const win = h('div', { class: 'win', id: 'addSheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'addTitle' });
@@ -810,19 +769,20 @@ function openAdd(type, originEl, preset = {}) {
   root.hidden = false;
   app.inert = true; $('#nav').inert = true;
   document.documentElement.dataset.sheet = 'open';
-  const focus = () => $('#addName')?.focus({ preventScroll: true });
+  const focus = () => $('#addSheet input')?.focus({ preventScroll: true });
   if (reduceMotion() || !add.origin || !add.origin.width) { root.dataset.anim = 'open'; focus(); return; }
   root.dataset.anim = 'opening';
   const o = add.origin, p = win.getBoundingClientRect();
   const goo = h('div', { class: 'goo', 'aria-hidden': 'true' });
   root.append(goo);
+  const big = Math.max(o.width, o.height) > 80, g0 = big ? 1.04 : 1.6, r0 = big ? '30px' : '50%';
   const cx = o.left + o.width / 2, cy = o.top + o.height / 2;
   const box = (l, t, w, hh) => ({ left: l + 'px', top: t + 'px', width: w + 'px', height: hh + 'px' });
   const D = MOTION.sheetOpen;
   // A: il + si gonfia · B: goccia che cola verso il basso · C: diventa la finestra
   goo.animate([
-    { ...box(o.left, o.top, o.width, o.height), borderRadius: '50%', backgroundColor: '#FFD3C2', offset: 0 },
-    { ...box(cx - o.width * 0.8, cy - o.height * 0.8, o.width * 1.6, o.height * 1.6), borderRadius: '50%', backgroundColor: '#FFD3C2', offset: 0.18 },
+    { ...box(o.left, o.top, o.width, o.height), borderRadius: r0, backgroundColor: '#FFD3C2', offset: 0 },
+    { ...box(cx - o.width * g0 / 2, cy - o.height * g0 / 2, o.width * g0, o.height * g0), borderRadius: r0, backgroundColor: '#FFD3C2', offset: 0.18 },
     { ...box(Math.max(p.left, cx - p.width * 0.62), o.top, p.width * 0.7, p.height * 0.42), borderRadius: '42% 58% 62% 38% / 30% 36% 64% 70%', backgroundColor: '#FFD3C2', offset: 0.5 },
     { ...box(p.left, p.top, p.width, p.height), borderRadius: '38px', backgroundColor: '#FFFFFF', offset: 1 },
   ], { duration: D, easing: 'cubic-bezier(.33,.0,.2,1)', fill: 'forwards' });
@@ -832,12 +792,12 @@ function openAdd(type, originEl, preset = {}) {
   wa.finished.then(() => { goo.remove(); if (root.dataset.anim === 'opening') root.dataset.anim = 'open'; focus(); }, () => {});
 }
 
-function closeAdd() {
+function closeAdd(instant = false) {
   const root = $('#sheet');
-  if (!add || root.hidden || root.dataset.anim === 'closing') return;
+  if (!add || root.hidden || (root.dataset.anim === 'closing' && !instant)) return;
   const o = add.origin;
   const done = () => { root.hidden = true; root.replaceChildren(); root.dataset.anim = 'closed'; app.inert = false; $('#nav').inert = false; delete document.documentElement.dataset.sheet; add = null; };
-  if (reduceMotion() || !o || !o.width) { done(); return; }
+  if (instant || reduceMotion() || !o || !o.width) { done(); return; }
   root.dataset.anim = 'closing';
   const win = root.querySelector('.win'), dim = root.querySelector('.dim');
   const p = win.getBoundingClientRect();
@@ -848,7 +808,7 @@ function closeAdd() {
   goo.animate([
     { ...box(p.left, p.top, p.width, p.height), borderRadius: '38px', backgroundColor: '#FFFFFF', offset: 0 },
     { ...box(p.left + p.width * 0.25, p.top, p.width * 0.7, p.height * 0.4), borderRadius: '42% 58% 62% 38% / 30% 36% 64% 70%', backgroundColor: '#FFD3C2', offset: 0.55 },
-    { ...box(o.left, o.top, o.width, o.height), borderRadius: '50%', backgroundColor: '#FFD3C2', offset: 1 },
+    { ...box(o.left, o.top, o.width, o.height), borderRadius: (Math.max(o.width, o.height) > 80 ? '30px' : '50%'), backgroundColor: '#FFD3C2', offset: 1 },
   ], { duration: D, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
   win.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: D, fill: 'forwards' });
   dim.animate([{ opacity: 1 }, { opacity: 0 }], { duration: D, fill: 'forwards' }).finished.then(done, done);
@@ -870,13 +830,21 @@ function renderAdd() {
   const t = add.type;
   const types = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Cosa vuoi aggiungere?' }, ADD_TYPES.map(ty =>
     h('button', { type: 'button', class: 'ty' + (ty.id === t ? ' on' : ''), role: 'radio', 'aria-checked': String(ty.id === t), 'data-type': ty.id,
-      onclick: () => { add.type = ty.id; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, ty.icon), ty.label)));
+      onclick: () => { add.type = ty.id; add.mode = 'item'; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, ty.icon), ty.label)));
   const two = [];
-  if (t === 'voce') {
+  const mode = t === 'voce' ? add.mode : 'item';
+  if (mode === 'newlist') {
+    two.push(addField('Tipo', addSelect('newKind', 'kind', Object.entries(KINDS).map(([k, v]) => [k, v.icon + ' ' + v.label]))),
+      addField('Passphrase (facoltativa)', addInput('newPass', 'pass', { type: 'password', autocomplete: 'new-password' })));
+  } else if (mode === 'join') {
+    if (pendingJoin) two.push(addField('Passphrase', addInput('joinPass', 'joinPass', { type: 'password', autocomplete: 'current-password' })));
+  } else if (t === 'voce') {
     two.push(addField('Quantità', addInput('addQty', 'qty', { type: 'text', maxlength: '80', placeholder: '1 confezione' })),
       addField('Lista', addSelect('addList', 'list', listOpts(l => listKind(l) !== 'premi').map(l => [l.id, (KINDS[listKind(l)] || KINDS.lista).icon + ' ' + listLabel(l)]))));
   } else if (t === 'evento' || t === 'promemoria') {
-    two.push(addField('Giorno', addInput('addDate', 'date', { type: 'date' })), addField('Ora', addInput('addTime', 'time', { type: 'time' })));
+    const tm = t === 'promemoria' && add.v.timer;
+    two.push(tm ? addField('Minuti', addInput('addMins', 'mins', { type: 'number', min: '1', max: '240', inputmode: 'numeric' })) : addField('Giorno', addInput('addDate', 'date', { type: 'date' })),
+      addField('Ora', addInput('addTime', 'time', { type: 'time' })));
   } else if (t === 'spesa') {
     two.push(addField('Importo €', addInput('addAmount', 'amount', { type: 'text', inputmode: 'decimal', placeholder: '0,00' })),
       addField('Categoria', addSelect('addCat', 'cat', EXPENSE_CATS.map(c => [c.id, c.id]))));
@@ -892,7 +860,7 @@ function renderAdd() {
           onclick: () => { add.v.color = i; renderAdd(); } })))),
       addField('Ruolo', addSelect('addRole', 'role', [['adulto', 'Adulto'], ['bambino', 'Bambino']])));
   }
-  const people = t === 'persona' ? null : h('div', { class: 'af' }, h('span', { class: 'lab', id: 'addWhoLab' }, 'Per chi?'),
+  const people = t === 'persona' || mode !== 'item' ? null : h('div', { class: 'af' }, h('span', { class: 'lab', id: 'addWhoLab' }, 'Per chi?'),
     h('div', { class: 'people', role: 'radiogroup', 'aria-labelledby': 'addWhoLab' }, fam.members.length ? fam.members.map(m => {
       const c = PALETTE[m.color % PALETTE.length]; const on = add.v.who === m.name;
       return h('button', { type: 'button', class: 'pp' + (on ? ' on' : ''), role: 'radio', 'aria-checked': String(on), 'data-who': m.name, style: { '--pc': c.ring, '--bg': c.tint },
@@ -903,17 +871,34 @@ function renderAdd() {
     h('div', { class: 'handle', 'aria-hidden': 'true' }),
     h('div', { class: 'wh1' }, h('h2', { class: 'wt', id: 'addTitle' }, 'Aggiungi'),
       h('button', { type: 'button', class: 'wx', id: 'addClose', 'aria-label': 'Chiudi', onclick: () => closeAdd() }, icon('x', { size: 18, width: 2.8, color: '#3E3650' }))),
-    h('form', { id: 'addForm2', class: 'wform', 'data-type': t, onsubmit: e => { e.preventDefault(); saveAdd(); } },
+    h('form', { id: 'addForm2', class: 'wform', novalidate: true, 'data-type': t, onsubmit: e => { e.preventDefault(); saveAdd(); } },
       h('span', { class: 'lab' }, 'Cosa vuoi aggiungere?'), types,
-      addField('Nome', addInput('addName', 'name', { type: 'text', maxlength: t === 'persona' ? '40' : '120', placeholder: { voce: 'Latte', evento: 'Piscina', spesa: 'Spesa settimanale', missione: 'Rifare il letto', promemoria: 'Sciroppo', persona: 'Nonna' }[t] })),
-      h('div', { class: 'two' }, two),
+      mode === 'newlist' ? addField('Nome della lista', addInput('newTitle', 'name', { type: 'text', maxlength: '80', placeholder: 'Gita al mare' }))
+        : mode === 'join' ? addField('Link o chiave', addInput('joinInput', 'join', { type: 'text', placeholder: 'Incolla il link o la chiave', ...(pendingJoin ? { readonly: true } : {}) }))
+        : addField('Nome', addInput('addName', 'name', { type: 'text', maxlength: t === 'persona' ? '40' : '120', placeholder: { voce: 'Latte', evento: 'Piscina', spesa: 'Spesa settimanale', missione: 'Rifare il letto', promemoria: add.v.timer ? 'Timer schermo' : 'Sciroppo', persona: 'Nonna' }[t] })),
+      two.length ? h('div', { class: 'two' }, two) : null,
+      t === 'promemoria' ? h('button', { type: 'button', id: 'addTimer', class: 'tg' + (add.v.timer ? ' on' : ''), role: 'switch', 'aria-checked': String(!!add.v.timer),
+        onclick: () => { add.v.timer = !add.v.timer; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, '⏱️'), add.v.timer ? 'Timer attivo: dura N minuti' : 'Rendilo un timer (durata in minuti)') : null,
+      mode === 'newlist' ? h('p', { class: 'hint' }, 'Senza passphrase viene generata una chiave casuale a 256 bit.') : null,
       people,
-      add.error ? h('p', { id: 'formError', class: 'err', role: 'alert' }, add.error) : null,
-      h('button', { type: 'submit', id: 'addSave', class: 'save' }, icon('check', { size: 22, width: 3.2, color: '#1F4D38' }), 'Salva')));
+      t === 'voce' ? h('div', { class: 'modes' }, [['item', 'Aggiungi una voce'], ['newlist', 'Crea una nuova lista'], ['join', 'Unisciti con link o chiave']].filter(([m]) => m !== mode).map(([m, label]) =>
+        h('button', { type: 'button', class: 'linkbtn', id: 'mode-' + m, onclick: () => { add.mode = m; add.error = ''; notice = ''; renderAdd(); $('#addSheet input')?.focus({ preventScroll: true }); } }, label))) : null,
+      add.error ? h('p', { id: mode === 'join' ? 'notice' : 'formError', class: 'err', role: 'alert' }, add.error) : null,
+      h('button', { type: 'submit', id: mode === 'join' ? 'joinBtn' : mode === 'newlist' ? 'newList' : 'addSave', class: 'save' }, icon('check', { size: 22, width: 3.2, color: '#1F4D38' }), mode === 'join' ? 'Unisciti' : mode === 'newlist' ? 'Crea lista' : 'Salva')));
   if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
 }
 
 async function saveAdd() {
+  if (add.type === 'voce' && add.mode === 'newlist') {
+    const kind = KINDS[add.v.kind] ? add.v.kind : 'lista';
+    await createList(String(add.v.name || '').trim() || (kind === 'lista' ? 'Nuova lista' : KINDS[kind].label), add.v.pass, kind);
+    return;
+  }
+  if (add.type === 'voce' && add.mode === 'join') {
+    if (!pendingJoin && !String(add.v.join || '').trim()) { add.error = 'Incolla il link o la chiave.'; renderAdd(); return; }
+    await joinFromInput(pendingJoin ? pendingJoin.token : add.v.join, pendingJoin ? add.v.joinPass : '');
+    return;
+  }
   const fam = family();
   const ul = userLists();
   const premiKids = Object.fromEntries(ul.filter(l => listKind(l) === 'premi').map(l => [l.id, premiView(l.state).kids.map(k => k.name)]));
@@ -939,7 +924,7 @@ async function saveAdd() {
 const NAV = ['oggi', 'liste', 'calendario', 'spese', 'altro'];
 function screenColor() {
   if (screen === 'liste') {
-    const l = currentId && currentId !== 'new' && lists.get(currentId);
+    const l = currentId && lists.get(currentId);
     return l && !isFamily(l) ? SCREEN_COLORS[listKind(l)] || SCREEN_COLORS.lista : SCREEN_COLORS.liste;
   }
   return SCREEN_COLORS[screen] || SCREEN_COLORS.altro;
@@ -967,7 +952,6 @@ function render() {
   popId = null;
   for (const [id, v] of keep) { const el = document.getElementById(id); if (el && el.value !== v && v !== '') el.value = v; }
   if (focusId && key === lastKey) { const el = document.getElementById(focusId); if (el && el.matches('input,select')) el.focus(); }
-  if (screen === 'liste' && !currentId && pendingJoin) $('#joinPass')?.focus();
   lastKey = key;
   updateNav();
 }

@@ -70,6 +70,18 @@ await page.waitForTimeout(200);
 await shot('aggiungi.png');
 const sheetFit = await page.evaluate(() => { const w = document.querySelector('#addSheet'); return { scroll: w.scrollHeight > w.clientHeight, h: Math.round(w.getBoundingClientRect().height) }; });
 await page.click('#addClose'); await page.waitForFunction(() => document.querySelector('#sheet').hidden);
+// v4 giro 2: Routine e «Nuova lista» nella finestra «Aggiungi»
+await page.click('#nav-altro'); await page.click('#goRoutine'); await settle();
+await shot('routine.png');
+await page.click('#timerOpen'); await page.waitForFunction(() => document.querySelector('#sheet').dataset.anim === 'open'); await page.waitForTimeout(150);
+await shot('routine-timer-finestra.png');
+await page.click('#addClose'); await page.waitForFunction(() => document.querySelector('#sheet').hidden);
+await page.click('#nav-liste'); await settle();
+await page.click('#tab-new'); await page.waitForTimeout(330); await shot('nuova-lista-goccia.png');
+await page.waitForFunction(() => document.querySelector('#sheet').dataset.anim === 'open'); await page.waitForTimeout(150);
+await shot('nuova-lista-finestra.png');
+await page.click('#mode-join'); await page.waitForTimeout(150); await shot('unisciti-finestra.png');
+await page.click('#addClose'); await page.waitForFunction(() => document.querySelector('#sheet').hidden);
 // contrasto testo
 async function contrast(sel) {
   return page.$$eval(sel, els => els.filter(e => e.offsetParent && e.textContent.trim()).map(el => {

@@ -442,3 +442,10 @@ input.field, select.field { height: 54px; min-height: 54px; border-radius: 20px;
 
 button.ct { min-height: 44px; }
 @media (max-width: 374px) { .leg { flex-wrap: wrap; white-space: normal; row-gap: 0; } }
+
+/* v4 giro 2: modi della finestra (nuova lista / unisciti) e interruttore timer */
+.modes { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; }
+.modes .linkbtn { min-height: 44px; padding: 8px 6px; font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; }
+.tg { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 8px; border-radius: 18px; background: #F7F2ED; color: #3E3650; font-size: 14px; font-weight: 800; text-align: left; border: 3px solid transparent; }
+.tg.on { background: #FFE9B8; border-color: #E0B53A; color: #5A3E00; }
+.wform .hint { margin: 6px 2px 0; }

@@ -281,6 +281,11 @@ export function buildAdd(type, v, ctx) {
     if (!YMD.test(date)) return { error: 'Scegli il giorno.' };
     const time = v.time && HM.test(v.time) ? v.time : '';
     if (v.time && !time) return { error: 'Ora non valida (es. 16:30).' };
+    if (type === 'promemoria' && v.timer) {
+      const mins = Number(v.mins);
+      if (!Number.isInteger(mins) || mins < 1 || mins > 240) return { error: 'I minuti del timer devono essere tra 1 e 240.' };
+      return { writes: [{ room: 'family', prefix: 'r_', fields: { text: name, time, day: '', who, kind: 'timer', mins, icon: '⏱️', note: '', date: '' } }], go: 'routine' };
+    }
     if (type === 'evento') return { writes: [{ room: 'family', prefix: 'e_', fields: { text: name, date, time, who, note: '' } }], go: 'calendario' };
     return { writes: [{ room: 'family', prefix: 'r_', fields: { text: name, time, day: date, who, kind: 'promemoria', mins: 0, icon: '⏰', note: '', date: '' } }], go: 'routine' };
   }
