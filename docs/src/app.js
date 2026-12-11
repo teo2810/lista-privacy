@@ -11,11 +11,11 @@ import { Clock, opSet, opDone, opDelete, opMeta, newItemId, visibleItems, getTit
 import { openStore, newListRecord } from './store.js';
 import { syncOnce, recordVersion } from './sync.js';
 import { h, icon, starIcon } from './dom.js';
-import { Liquid } from './liquid.js';
+import { Liquid, MOTION } from './liquid.js';
 import {
   SCREEN_COLORS, KINDS, FAMILY_KIND, PALETTE, EXPENSE_CATS, catColor, personColor, initial,
   ymd, hhmm, parseYmd, addDays, daysBetween, cap, longDate, shortDay, relDays, monthGrid, MONTHS, WEEKDAYS,
-  formatEuro, parseEuro, checkAmount, whoShown, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
+  formatEuro, parseEuro, checkAmount, whoShown, ADD_TYPES, defaultAddType, buildAdd, uniqueParts, familyView, premiView, monthExpenses, routineDone, nextEvent, demoData,
 } from './family.js';
 
 const $ = sel => document.querySelector(sel);
@@ -31,7 +31,7 @@ let demoLoaded = false;
 
 // stato UI (solo in memoria)
 let screen = 'oggi';          // oggi | liste | calendario | spese | routine | altro
-let currentId = null;         // lista aperta in "Liste" (null = scheda Nuova)
+let currentId = null;         // lista aperta in "Liste" (null = griglia, 'new' = crea/unisciti)
 let shareOpen = false;
 let notice = '';
 let pendingJoin = null;       // { token, salt } in attesa di passphrase
@@ -43,6 +43,8 @@ let calSel = null;            // 'YYYY-MM-DD'
 let calWho = '';
 let formOpen = '';
 let formError = '';
+let popId = null;             // missione appena spuntata (animazione 400 ms)
+const progPrev = new Map();   // lista -> % avanzamento mostrato (la barra parte da lì)
 const timers = new Map();     // routine id -> { end, left } (solo locale, non sincronizzato)
 
 let syncing = false;
@@ -207,12 +209,12 @@ async function joinFromInput(input, passphrase) {
   try {
     const p = parseKeyToken(extractKeyToken(input));
     if (p.type === 'key') return await joinWithSecret(p.secret, 'key', null);
-    if (!passphrase) { pendingJoin = { token: input, salt: p.salt }; notice = ''; go('liste', null); return; }
+    if (!passphrase) { pendingJoin = { token: input, salt: p.salt }; notice = ''; go('liste', 'new'); return; }
     const secret = await secretFromPassphrase(passphrase, p.salt);
     return await joinWithSecret(secret, 'passphrase', b64uEncode(p.salt));
   } catch {
     notice = 'Chiave non valida';
-    go('liste', null);
+    go('liste', 'new');
   }
 }
 
@@ -248,7 +250,9 @@ async function loadDemo() {
 
 // ---- Pezzi di UI ------------------------------------------------------------------
 
-const avatar = (name, members, cls = 'a22') => { const c = personColor(name, members); return h('div', { class: cls, style: { background: c.bg, color: c.fg }, title: name }, initial(name)); };
+const avatar = (name, members, cls = 'a22') => { const c = personColor(name, members); return h('div', { class: cls + ' ring', style: { background: c.bg, color: c.fg, '--pc': c.ring }, title: name }, initial(name)); };
+const whoPill = (name, members) => h('span', { class: 'who' }, avatar(name, members, 'wa'), h('span', { class: 'wn' }, name));
+const plusBtn = (id, label, type, preset) => h('button', { id, class: 'addtop', 'aria-label': label, title: label, onclick: e => openAdd(typeof type === 'function' ? type() : type, e.currentTarget, typeof preset === 'function' ? preset() : preset) }, icon('plus', { size: 24, width: 3, color: '#6B3320' }));
 const dot = color => h('span', { class: 'dot', style: { background: color } });
 function topBar({ back, title, bold, sub, pill, extra }) {
   return h('div', { class: 'top' + (back ? ' has-back' : '') + (extra ? ' has-extra' : '') },
@@ -336,10 +340,10 @@ function renderOggi() {
   for (const m of fam.members.slice(0, 5)) {
     const c = PALETTE[m.color % PALETTE.length];
     const b = badges.get(m.name);
-    hfam.append(h('button', { class: 'hf', onclick: () => { calWho = m.name; go('calendario'); } },
-      h('div', { class: 'hav', style: { background: c.bg, color: c.fg } }, initial(m.name), b ? h('i', {}, String(b)) : null), h('span', {}, m.name)));
+    hfam.append(h('button', { class: 'hf', 'data-who': m.name, onclick: () => { calWho = m.name; go('calendario'); } },
+      h('div', { class: 'hav', style: { background: c.bg, color: c.fg, '--pc': c.ring } }, initial(m.name), b ? h('i', {}, String(b)) : null), h('span', {}, m.name)));
   }
-  hfam.append(h('button', { class: 'hf', id: 'addMemberHome', onclick: () => { formOpen = 'member'; go('altro'); } }, h('div', { class: 'hav add' }, '+'), h('span', {}, 'Aggiungi')));
+  hfam.append(h('button', { class: 'hf', id: 'addMemberHome', 'aria-label': 'Aggiungi', onclick: e => openAdd('persona', e.currentTarget.querySelector('.hav')) }, h('div', { class: 'hav add' }, icon('plus', { size: 20, width: 3, color: '#5A4F63' })), h('span', {}, 'Aggiungi')));
   hero.append(hfam);
   wrap.append(hero);
 
@@ -348,29 +352,30 @@ function renderOggi() {
       h('h2', {}, 'Benvenuti!'),
       h('p', {}, 'Tutto resta su questo dispositivo, cifrato quando lo condividi. Crea la prima lista oppure prova l\'app con una famiglia di esempio.'),
       h('div', { class: 'btnrow' },
-        h('button', { id: 'startNew', onclick: () => go('liste', null) }, 'Crea una lista'),
+        h('button', { id: 'startNew', onclick: () => go('liste', 'new') }, 'Crea una lista'),
         h('button', { id: 'demoBtnHome', class: 'soft', onclick: () => loadDemo() }, 'Prova con dati demo'))));
   }
 
   const grid = h('div', { class: 'grid' });
-  const listsCard = h('section', { class: 'card' },
-    h('button', { class: 'ct', onclick: () => go('liste', ul[0]?.id ?? null) }, h('span', { class: 'ic', style: { background: '#E3F3EB' } }, icon('list', { size: 17, color: '#1E8A63' })), 'Liste'));
-  const lul = h('ul', { id: 'lists', class: 'rows' });
-  if (!ul.length) lul.append(h('li', { class: 'hint' }, 'Nessuna lista.'));
-  for (const l of ul.slice(0, 5)) {
+  // v4: tutta la card è un solo bersaglio grande (apre la griglia delle liste): righe compatte, niente scroll
+  const listsCard = h('button', { class: 'card cardbtn', id: 'cardListe', onclick: () => go('liste', null) },
+    h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#C9EFE0' } }, icon('list', { size: 17, color: '#1E7A58' })), 'Liste'));
+  const lul = h('span', { id: 'lists', class: 'rows' });
+  if (!ul.length) lul.append(h('span', { class: 'small' }, 'Nessuna lista.'));
+  for (const l of ul.slice(0, 4)) {
     const k = listKind(l);
-    lul.append(h('li', {}, h('button', { class: 'li listbtn', 'data-id': l.id, onclick: () => openList(l.id) },
+    lul.append(h('span', { class: 'li', 'data-id': l.id },
       dot((KINDS[k] || KINDS.lista).dot), h('span', { class: 'lt' }, listLabel(l)),
-      h('span', { class: 'c' }, k === 'premi' ? [starIcon(12), listSummary(l)] : listSummary(l)))));
+      h('span', { class: 'c' }, k === 'premi' ? [starIcon(12), listSummary(l)] : listSummary(l))));
   }
   listsCard.append(lul);
   grid.append(listsCard);
 
-  const upcoming = fam.events.filter(e => e.date >= today && (e.date > today || (e.time || '23:59') >= hhmm(t))).slice(0, 2);
+  const upcoming = fam.events.filter(e => e.date >= today && (e.date > today || (e.time || '23:59') >= hhmm(t))).slice(0, 3);
   grid.append(h('button', { class: 'card cardbtn', id: 'cardCal', onclick: () => go('calendario') },
-    h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#E6EEF9' } }, icon('cal', { size: 17, color: '#3A6BA8' })), 'Calendario'),
-    upcoming.length ? upcoming.map(e => h('span', { class: 'ev' }, h('span', { class: 'tm num' }, e.date === today ? (e.time || 'Oggi') : shortDay(e.date)),
-      h('span', {}, h('span', { class: 'tx' }, e.text), h('span', { class: 'wh' }, e.date === today ? (whoShown(e) || (e.who ? 'oggi' : 'Famiglia')) : relDays(daysBetween(today, e.date))))))
+    h('span', { class: 'ct' }, h('span', { class: 'ic', style: { background: '#E4DDF8' } }, icon('cal', { size: 17, color: '#4A3C86' })), 'Calendario'),
+    upcoming.length ? upcoming.map(e => { const c = personColor(e.who, fam.members); return h('span', { class: 'ev', style: { '--pc': c.ring, '--bg': c.tint } }, h('span', { class: 'tm num' }, e.date === today ? (e.time || 'Oggi') : shortDay(e.date)),
+      h('span', {}, h('span', { class: 'tx' }, e.text), h('span', { class: 'wh' }, e.date === today ? (whoShown(e) || (e.who ? 'oggi' : 'Famiglia')) : relDays(daysBetween(today, e.date))))); })
       : h('span', { class: 'small' }, 'Nessun evento in arrivo')));
 
   const mx = monthExpenses(fam.expenses, t);
@@ -413,28 +418,42 @@ function timerBox(r) {
 
 // ---- Liste -----------------------------------------------------------------------
 
+function listParticipants(l) {
+  if (listKind(l) === 'premi') return premiView(l.state).kids.map(k => k.name).slice(0, 4);
+  return [...new Set(visibleItems(l.state).map(i => i.who).filter(Boolean))].slice(0, 4);
+}
+function tileCount(l) {
+  const k = listKind(l);
+  if (k === 'premi') return listSummary(l);
+  const open = visibleItems(l.state).filter(i => !i.done).length;
+  return open + ' ' + (KINDS[k] || KINDS.lista).open;
+}
 function renderListe() {
   const ul = userLists();
-  if (currentId && (!lists.has(currentId) || isFamily(lists.get(currentId)))) currentId = null;
+  if (currentId && currentId !== 'new' && (!lists.has(currentId) || isFamily(lists.get(currentId)))) currentId = null;
   const wrap = h('div', { class: 'screen s-liste' });
-  const tabs = h('div', { class: 'tabs', role: 'tablist' });
+  const cur = currentId && currentId !== 'new' ? lists.get(currentId) : null;
+  // «+» nell'intestazione: apre la finestra «Aggiungi» (Voce lista, o Missione se la lista aperta è Premi)
+  const addBtn = plusBtn('addTop', 'Aggiungi', () => defaultAddType('liste', cur ? listKind(cur) : ''), () => cur ? (listKind(cur) === 'premi' ? { premi: cur.id, who: premiKid || '' } : { list: cur.id }) : {});
+  wrap.append(topBar({ back: { id: 'backBtn', fn: () => (currentId ? go('liste', null) : go('oggi')) }, title: 'Le mie ', bold: 'liste',
+    sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill(), extra: addBtn }));
+  if (cur) { wrap.append(listKind(cur) === 'premi' ? renderPremi(cur) : renderList(cur)); return wrap; }
+  if (currentId === 'new') { wrap.append(renderNew()); return wrap; }
+  // griglia 2 colonne di schede grandi: icona, nome 22 px, conteggio, avatar con anello del colore persona
+  const members = family().members;
+  const grid = h('div', { class: 'lgrid', id: 'listGrid' });
   for (const l of ul) {
-    const k = listKind(l);
-    const sel = l.id === currentId;
-    const open = visibleItems(l.state).filter(i => !i.done).length;
-    tabs.append(h('button', { class: 'tab' + (sel ? ' on' : ''), role: 'tab', 'aria-selected': String(sel), 'data-id': l.id, 'data-kind': k, onclick: () => openList(l.id) },
-      k === 'premi' && sel ? starIcon(16) : null, h('span', { class: 'tl' }, listLabel(l)), k === 'premi' ? (sel ? null : h('span', { class: 'k' }, '⭐')) : h('span', { class: 'k' }, String(open))));
+    const k = listKind(l); const K = KINDS[k] || KINDS.lista;
+    grid.append(h('button', { class: 'ltile', 'data-id': l.id, 'data-kind': k, style: { background: K.tile }, onclick: () => openList(l.id) },
+      h('span', { class: 'ti', 'aria-hidden': 'true' }, K.icon),
+      h('span', { class: 'go', 'aria-hidden': 'true' }, icon('next', { size: 16, width: 3, color: '#3E3650' })),
+      h('span', { class: 'tn' }, listLabel(l)),
+      h('span', { class: 'tc' }, tileCount(l)),
+      h('span', { class: 'avs' }, listParticipants(l).map(w => avatar(w, members, 'a')))));
   }
-  // «+ Nuova» (48 px) nell'intestazione, accanto al badge: sempre visibile e non toglie spazio alle schede,
-  // che vanno a capo a tutta larghezza (niente scorrimento orizzontale, niente schede tagliate)
-  const newBtn = h('button', { id: 'tab-new', class: 'newbtn' + (currentId ? '' : ' on'), 'aria-label': 'Nuova lista', title: 'Nuova lista', 'aria-pressed': String(!currentId), onclick: () => go('liste', null) }, icon('plus', { size: 24, width: 3 }));
-  wrap.append(topBar({ back: { id: 'backBtn', fn: () => go('oggi') }, title: 'Le mie ', bold: 'liste',
-    sub: ul.length + (ul.length === 1 ? ' lista' : ' liste') + ' · condivise con la famiglia', pill: statusPill(), extra: newBtn }));
-  wrap.append(h('div', { class: 'tabrow' }, tabs));
-  if (currentId) {
-    const l = lists.get(currentId);
-    wrap.append(listKind(l) === 'premi' ? renderPremi(l) : renderList(l));
-  } else wrap.append(renderNew());
+  grid.append(h('button', { id: 'tab-new', class: 'ltile newtile', 'aria-label': 'Nuova lista', onclick: () => go('liste', 'new') },
+    h('span', { class: 'ti', 'aria-hidden': 'true' }, icon('plus', { size: 28, width: 3, color: '#6A5A86' })), h('span', { class: 'tn' }, 'Nuova lista')));
+  wrap.append(grid);
   return wrap;
 }
 
@@ -457,7 +476,7 @@ function renderList(l) {
         h('div', { class: 'ls num' }, done + ' di ' + items.length + ' ' + (KINDS[k] || KINDS.lista).unit + (l.updated ? ' · ' + relUpdated(l.updated) : ''))),
       h('div', { class: 'avs' }, whos.map(w => avatar(w, members, 'a')))),
     h('div', { class: 'prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(items.length), 'aria-valuenow': String(done) },
-      h('i', { style: { width: (items.length ? Math.round((done / items.length) * 100) : 0) + '%' } }))));
+      h('i', { 'data-list': l.id, 'data-to': String(items.length ? Math.round((done / items.length) * 100) : 0), style: { width: (progPrev.has(l.id) ? progPrev.get(l.id) : (items.length ? Math.round((done / items.length) * 100) : 0)) + '%' } }))));
   const ul = h('ul', { id: 'items', class: 'grp' });
   for (const it of items) {
     const cb = h('input', { type: 'checkbox', 'aria-label': 'Fatto: ' + it.text, onchange: e => mutate(x => opDone(x.state, clock, it.id, e.target.checked)) });
@@ -529,12 +548,12 @@ function renderPremi(l) {
         premiEdit
           ? h('button', { class: 'del', 'aria-label': 'Elimina ' + m.text, onclick: () => mutate(x => opDelete(x.state, clock, m.id)) }, icon('x', { size: 16, width: 2.4 }))
           : h('div', { class: 'stars', 'aria-label': (m.stars || 1) + ' stelline' }, Array.from({ length: Math.min(5, m.stars || 1) }, () => starIcon(18))),
-        h('button', { class: 'kcb' + (m.done ? ' on' : ''), 'aria-pressed': String(m.done), 'aria-label': 'Fatto: ' + m.text, onclick: () => mutate(x => opDone(x.state, clock, m.id, !m.done)) },
+        h('button', { class: 'kcb' + (m.done ? ' on' : '') + (popId === m.id ? ' pop' : ''), 'aria-pressed': String(m.done), 'aria-label': 'Fatto: ' + m.text, onclick: () => { popId = m.id; mutate(x => opDone(x.state, clock, m.id, !m.done)); } },
           m.done ? icon('check', { size: 20, width: 3.2, color: '#1F5A3A' }) : null))));
   });
   if (!missions.length) ul.append(h('li', { class: 'hint' }, kid ? 'Nessuna missione per ' + kid.name + '.' : 'Nessuna missione.'));
   wrap.append(ul);
-  if (kid) wrap.append(addRow('Nuova missione per ' + kid.name + '…', text => mutate(x => opSet(x.state, clock, nextId(), { text, who: kid.name, stars: 1, icon: '⭐', done: false, del: false }))));
+  if (kid) wrap.append(h('button', { id: 'missionOpen', class: 'addopen', onclick: e => openAdd('missione', e.currentTarget, { premi: l.id, who: kid.name }) }, icon('plus', { size: 18, width: 2.6 }), 'Nuova missione per ' + kid.name));
   if (premiEdit || !pv.kids.length) {
     wrap.append(h('form', { id: 'kidForm', class: 'card formcard', onsubmit: e => {
       e.preventDefault(); const n = $('#kidInput').value.trim(); if (!n) return;
@@ -592,10 +611,17 @@ function renderCalendario() {
   if (calWho && !fam.members.find(m => m.name === calWho)) calWho = '';
   const evs = fam.events.filter(e => !calWho || e.who === calWho || !e.who);
   const wrap = h('div', { class: 'screen s-cal' });
-  wrap.append(topBar({ title: 'Calendario', sub: 'Eventi e promemoria della famiglia', pill: statusPill() }));
+  wrap.append(topBar({ title: 'Calendario', sub: 'Eventi e promemoria della famiglia', pill: statusPill(),
+    extra: plusBtn('calAdd', 'Aggiungi', 'evento', () => ({ who: calWho, date: calSel })) }));
+  // filtri come tessere colorate: sfondo tinto, fascia inferiore 5 px e avatar con anello nel colore della persona
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filtra per persona' });
-  chips.append(h('button', { class: 'chip' + (calWho ? '' : ' on'), 'aria-pressed': String(!calWho), onclick: () => { calWho = ''; render(); } }, 'Tutti'));
-  for (const m of fam.members) chips.append(h('button', { class: 'chip' + (calWho === m.name ? ' on' : ''), 'aria-pressed': String(calWho === m.name), 'data-who': m.name, onclick: () => { calWho = m.name; render(); } }, dot(PALETTE[m.color % PALETTE.length].dot), m.name));
+  chips.append(h('button', { class: 'chip' + (calWho ? '' : ' on'), 'aria-pressed': String(!calWho), onclick: () => { calWho = ''; render(); } },
+    h('span', { class: 'ca all', 'aria-hidden': 'true' }, icon('users', { size: 14, width: 2.4, color: '#3B2F73' })), h('span', { class: 'cn' }, 'Tutti')));
+  for (const m of fam.members) {
+    const c = PALETTE[m.color % PALETTE.length];
+    chips.append(h('button', { class: 'chip' + (calWho === m.name ? ' on' : ''), style: { '--pc': c.ring, '--bg': c.tint }, 'aria-pressed': String(calWho === m.name), 'data-who': m.name, onclick: () => { calWho = m.name; render(); } },
+      h('span', { class: 'ca', style: { background: c.bg, color: c.fg, '--pc': c.ring }, 'aria-hidden': 'true' }, initial(m.name)), h('span', { class: 'cn' }, m.name)));
+  }
   wrap.append(chips);
 
   const byDate = new Map();
@@ -622,41 +648,24 @@ function renderCalendario() {
   const dayEv = byDate.get(calSel) || [];
   if (!dayEv.length) ag.append(h('div', { class: 'hint agempty' }, 'Nessun evento in questo giorno.'));
   for (const e of dayEv) ag.append(agendaItem(e, fam.members, true));
-  const later = evs.filter(e => e.date > calSel).slice(0, 4);
+  // agenda senza scroll a 390x844: fino a 2 «prossimi» (1 se il giorno ha già 2+ eventi)
+  const later = evs.filter(e => e.date > calSel).slice(0, dayEv.length >= 2 ? 1 : 2);
   if (later.length) {
     ag.append(h('div', { class: 'agd mt' }, 'PROSSIMI'));
     for (const e of later) ag.append(agendaItem(e, fam.members, false, today));
   }
   wrap.append(ag);
 
-  wrap.append(openForm('event', 'Nuovo evento'));
-  if (formOpen === 'event') {
-    wrap.append(h('form', { id: 'eventForm', class: 'card formcard', onsubmit: e => {
-      e.preventDefault();
-      const text = $('#evTitle').value.trim(); const date = $('#evDate').value;
-      if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { formError = 'Inserisci titolo e data.'; render(); return; }
-      formOpen = ''; formError = ''; calSel = date;
-      famMutate(setRec('e_' + nextId(), { text, date, time: $('#evTime').value || '', who: $('#evWho').value, note: $('#evNote').value.trim() }));
-    } },
-      field('Titolo', h('input', { id: 'evTitle', type: 'text', maxlength: '120', autocomplete: 'off' })),
-      h('div', { class: 'two' }, field('Data', h('input', { id: 'evDate', type: 'date', value: calSel })), field('Ora', h('input', { id: 'evTime', type: 'time' }))),
-      field('Persona', h('select', { id: 'evWho' }, whoOptions(fam.members, calWho, 'Tutta la famiglia'))),
-      field('Nota', h('input', { id: 'evNote', type: 'text', maxlength: '120', autocomplete: 'off' })),
-      formError ? h('p', { class: 'err' }, formError) : null,
-      h('button', { id: 'evSave', type: 'submit' }, 'Salva evento')));
-  }
   return wrap;
 }
 
 function agendaItem(e, members, canDelete, today) {
   const c = personColor(e.who, members);
-  // persona e nota mostrate una volta sola: «Tutta la famiglia» se non c'è persona, niente persona se è già nel titolo
-  const detail = uniqueParts([whoShown(e) || (e.who ? '' : 'Tutta la famiglia'), e.note]).join(' · ');
-  return h('div', { class: 'agi', style: { '--c': c.dot }, 'data-id': e.id },
+  const detail = uniqueParts([today ? relDays(daysBetween(today, e.date)) : '', e.who ? '' : 'Tutta la famiglia', e.note]).join(' · ');   // la persona è nella pillola
+  return h('div', { class: 'agi', style: { '--pc': c.ring, '--bg': c.tint, '--bd': c.bd }, 'data-id': e.id, 'data-who': e.who || '' },
     h('div', { class: 'h num' }, today ? shortDay(e.date) : (e.time || 'Tutto il giorno')),
     h('div', { class: 'agt' }, h('div', { class: 'n' }, e.text), detail ? h('div', { class: 's' }, detail) : null),
-    today ? h('div', { class: 'tag', style: { background: c.bg, color: c.fg } }, relDays(daysBetween(today, e.date)))
-      : e.who ? avatar(e.who, members) : null,
+    e.who ? whoPill(e.who, members) : null,
     canDelete ? h('button', { class: 'del', 'aria-label': 'Elimina ' + e.text, onclick: () => famMutate(setRec(e.id, { del: true })) }, icon('x', { size: 16, width: 2.4 })) : null);
 }
 
@@ -683,23 +692,7 @@ function renderSpese() {
   }
   if (!mx.list.length) ul.append(h('li', { class: 'hint' }, 'Nessuna spesa questo mese.'));
   wrap.append(ul);
-  wrap.append(openForm('expense', 'Nuova spesa'));
-  if (formOpen === 'expense') {
-    wrap.append(h('form', { id: 'expenseForm', class: 'card formcard', onsubmit: e => {
-      e.preventDefault();
-      const text = $('#exText').value.trim(); const amount = parseEuro($('#exAmount').value);
-      const bad = !text ? 'Inserisci descrizione e importo (es. 12,50).' : checkAmount(amount);
-      if (bad) { formError = bad; render(); return; }
-      formOpen = ''; formError = '';
-      famMutate(setRec('x_' + nextId(), { text, amount, cat: $('#exCat').value, who: $('#exWho').value, date: ymd(now()) }));
-    } },
-      field('Descrizione', h('input', { id: 'exText', type: 'text', maxlength: '120', autocomplete: 'off' })),
-      h('div', { class: 'two' }, field('Importo €', h('input', { id: 'exAmount', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00' })),
-        field('Categoria', h('select', { id: 'exCat' }, EXPENSE_CATS.map(c => h('option', { value: c.id }, c.id))))),
-      field('Chi ha pagato', h('select', { id: 'exWho' }, whoOptions(fam.members))),
-      formError ? h('p', { id: 'formError', class: 'err', role: 'alert' }, formError) : null,
-      h('button', { id: 'exSave', type: 'submit' }, 'Salva spesa')));
-  }
+  wrap.append(h('button', { id: 'expenseOpen', class: 'addopen', onclick: e => openAdd('spesa', e.currentTarget) }, icon('plus', { size: 18, width: 2.6 }), 'Nuova spesa'));
   return wrap;
 }
 
@@ -716,7 +709,7 @@ function renderRoutine() {
     ul.append(h('li', { class: 'kit' + (done ? ' done' : ''), 'data-id': r.id },
       h('div', { class: 'kic', style: { background: KIC[(i + 3) % KIC.length] }, 'aria-hidden': 'true' }, r.icon || (r.kind === 'timer' ? '⏱️' : '🔔')),
       h('div', { class: 'txt' }, h('span', { class: 'nm' }, r.text),
-        h('div', { class: 'q' }, [r.time, r.who, r.kind === 'timer' ? 'timer ' + r.mins + ' min' : (done ? 'Fatto oggi!' : r.note || 'promemoria')].filter(Boolean).join(' · '),
+        h('div', { class: 'q' }, [r.day && r.day !== ymd(t) ? shortDay(r.day) : '', r.time, r.who, r.kind === 'timer' ? 'timer ' + r.mins + ' min' : (done ? 'Fatto oggi!' : r.note || 'promemoria')].filter(Boolean).join(' · '),
           r.kind === 'timer' && timers.has(r.id) ? [' · ', h('span', { 'data-timer': r.id }, timerLeft(r))] : null)),
       h('div', { class: 'rt' },
         h('button', { class: 'del', 'aria-label': 'Elimina ' + r.text, onclick: () => famMutate(setRec(r.id, { del: true })) }, icon('x', { size: 16, width: 2.4 })),
@@ -727,7 +720,8 @@ function renderRoutine() {
   });
   if (!fam.routines.length) ul.append(h('li', { class: 'hint' }, 'Nessuna routine. Aggiungine una qui sotto.'));
   wrap.append(ul);
-  wrap.append(openForm('routine', 'Nuova routine'));
+  wrap.append(h('button', { id: 'routineOpen', class: 'addopen', onclick: e => openAdd('promemoria', e.currentTarget) }, icon('plus', { size: 18, width: 2.6 }), 'Nuovo promemoria'));
+  wrap.append(openForm('routine', 'Nuovo timer'));
   if (formOpen === 'routine') {
     wrap.append(h('form', { id: 'routineForm', class: 'card formcard', onsubmit: e => {
       e.preventDefault();
@@ -738,7 +732,7 @@ function renderRoutine() {
     } },
       field('Nome', h('input', { id: 'rtText', type: 'text', maxlength: '120', autocomplete: 'off' })),
       h('div', { class: 'two' }, field('Ora', h('input', { id: 'rtTime', type: 'time' })),
-        field('Tipo', h('select', { id: 'rtKind' }, h('option', { value: 'promemoria' }, 'Promemoria'), h('option', { value: 'timer' }, 'Timer')))),
+        field('Tipo', h('select', { id: 'rtKind' }, h('option', { value: 'timer' }, 'Timer'), h('option', { value: 'promemoria' }, 'Promemoria')))),
       h('div', { class: 'two' }, field('Persona', h('select', { id: 'rtWho' }, whoOptions(fam.members))), field('Minuti (timer)', h('input', { id: 'rtMins', type: 'number', min: '1', max: '240', value: '30' }))),
       formError ? h('p', { class: 'err' }, formError) : null,
       h('button', { id: 'rtSave', type: 'submit' }, 'Salva routine')));
@@ -758,24 +752,13 @@ function renderAltro() {
   const ml = h('ul', { id: 'members', class: 'rows' });
   for (const m of fam.members) {
     const c = PALETTE[m.color % PALETTE.length];
-    ml.append(h('li', { class: 'mrow' }, h('div', { class: 'a22 big', style: { background: c.bg, color: c.fg } }, initial(m.name)),
+    ml.append(h('li', { class: 'mrow' }, h('div', { class: 'a22 big ring', style: { background: c.bg, color: c.fg, '--pc': c.ring } }, initial(m.name)),
       h('span', { class: 'nm' }, m.name), h('span', { class: 'small' }, m.kind === 'bambino' ? 'bambino' : 'adulto'),
       h('button', { class: 'del', 'aria-label': 'Rimuovi ' + m.name, onclick: () => famMutate(setRec(m.id, { del: true })) }, icon('x', { size: 16, width: 2.4 }))));
   }
   if (!fam.members.length) ml.append(h('li', { class: 'hint' }, 'Nessun membro: aggiungi le persone di casa (solo nomi o soprannomi).'));
   mem.append(ml);
-  mem.append(openForm('member', 'Aggiungi persona'));
-  if (formOpen === 'member') {
-    mem.append(h('form', { id: 'memberForm', class: 'inform', onsubmit: e => {
-      e.preventDefault(); const n = $('#memberName').value.trim(); if (!n) return;
-      formOpen = '';
-      const used = new Set(fam.members.map(m => m.color));
-      const color = [...PALETTE.keys()].find(i => !used.has(i)) ?? fam.members.length % PALETTE.length;
-      famMutate(setRec('m_' + nextId(), { text: n, color, kind: $('#memberKind').value }));
-    } }, h('div', { class: 'two' }, field('Nome', h('input', { id: 'memberName', type: 'text', maxlength: '40', autocomplete: 'off' })),
-      field('Ruolo', h('select', { id: 'memberKind' }, h('option', { value: 'adulto' }, 'Adulto'), h('option', { value: 'bambino' }, 'Bambino')))),
-    h('button', { id: 'memberSave', type: 'submit' }, 'Aggiungi')));
-  }
+  mem.append(h('button', { id: 'memberOpen', class: 'addopen', onclick: e => openAdd('persona', e.currentTarget) }, icon('plus', { size: 18, width: 2.6 }), 'Aggiungi persona'));
   wrap.append(mem);
 
   wrap.append(h('button', { id: 'goRoutine', class: 'card cardbtn rowbtn', onclick: () => go('routine') },
@@ -804,13 +787,160 @@ function renderAltro() {
   return wrap;
 }
 
+// ---- Finestra «Aggiungi» comune ----------------------------------------------------
+// Tutti i «+» aprono questa finestra. Apertura liquida: il + si gonfia in una goccia pesca che si allarga
+// e diventa la finestra (700 ms); chiusura inversa (550 ms). Con prefers-reduced-motion appare/sparisce subito.
+let add = null;               // { type, v: {...}, error, origin: DOMRect }
+const reduceMotion = () => !!globalThis.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const listOpts = kindFilter => userLists().filter(kindFilter);
+
+function openAdd(type, originEl, preset = {}) {
+  const ul = userLists();
+  const cur = screen === 'liste' && currentId && currentId !== 'new' ? lists.get(currentId) : null;
+  const vlist = preset.list || (cur && listKind(cur) !== 'premi' ? cur.id : (ul.find(l => listKind(l) === 'spesa') || ul.find(l => listKind(l) !== 'premi'))?.id) || '';
+  const vpremi = preset.premi || (cur && listKind(cur) === 'premi' ? cur.id : ul.find(l => listKind(l) === 'premi')?.id) || '';
+  add = { type, error: '', origin: originEl?.getBoundingClientRect?.() || null,
+    v: { name: '', qty: '', list: vlist, premi: vpremi, date: preset.date || ymd(now()), time: '', amount: '', cat: EXPENSE_CATS[0].id, stars: '1', color: null, role: 'adulto', who: preset.who || '' } };
+  const root = $('#sheet');
+  root.replaceChildren();
+  const dim = h('div', { class: 'dim', onclick: () => closeAdd() });
+  const win = h('div', { class: 'win', id: 'addSheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'addTitle' });
+  root.append(dim, win);
+  renderAdd();
+  root.hidden = false;
+  app.inert = true; $('#nav').inert = true;
+  document.documentElement.dataset.sheet = 'open';
+  const focus = () => $('#addName')?.focus({ preventScroll: true });
+  if (reduceMotion() || !add.origin || !add.origin.width) { root.dataset.anim = 'open'; focus(); return; }
+  root.dataset.anim = 'opening';
+  const o = add.origin, p = win.getBoundingClientRect();
+  const goo = h('div', { class: 'goo', 'aria-hidden': 'true' });
+  root.append(goo);
+  const cx = o.left + o.width / 2, cy = o.top + o.height / 2;
+  const box = (l, t, w, hh) => ({ left: l + 'px', top: t + 'px', width: w + 'px', height: hh + 'px' });
+  const D = MOTION.sheetOpen;
+  // A: il + si gonfia · B: goccia che cola verso il basso · C: diventa la finestra
+  goo.animate([
+    { ...box(o.left, o.top, o.width, o.height), borderRadius: '50%', backgroundColor: '#FFD3C2', offset: 0 },
+    { ...box(cx - o.width * 0.8, cy - o.height * 0.8, o.width * 1.6, o.height * 1.6), borderRadius: '50%', backgroundColor: '#FFD3C2', offset: 0.18 },
+    { ...box(Math.max(p.left, cx - p.width * 0.62), o.top, p.width * 0.7, p.height * 0.42), borderRadius: '42% 58% 62% 38% / 30% 36% 64% 70%', backgroundColor: '#FFD3C2', offset: 0.5 },
+    { ...box(p.left, p.top, p.width, p.height), borderRadius: '38px', backgroundColor: '#FFFFFF', offset: 1 },
+  ], { duration: D, easing: 'cubic-bezier(.33,.0,.2,1)', fill: 'forwards' });
+  originEl.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.18)', offset: 0.18 }, { transform: 'scale(1)' }], { duration: D * 0.5, easing: 'ease-out' });
+  dim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: D, easing: 'ease-out' });
+  const wa = win.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 0, transform: 'translateY(10px)', offset: 0.62 }, { opacity: 1, transform: 'none' }], { duration: D, easing: 'ease-out' });
+  wa.finished.then(() => { goo.remove(); if (root.dataset.anim === 'opening') root.dataset.anim = 'open'; focus(); }, () => {});
+}
+
+function closeAdd() {
+  const root = $('#sheet');
+  if (!add || root.hidden || root.dataset.anim === 'closing') return;
+  const o = add.origin;
+  const done = () => { root.hidden = true; root.replaceChildren(); root.dataset.anim = 'closed'; app.inert = false; $('#nav').inert = false; delete document.documentElement.dataset.sheet; add = null; };
+  if (reduceMotion() || !o || !o.width) { done(); return; }
+  root.dataset.anim = 'closing';
+  const win = root.querySelector('.win'), dim = root.querySelector('.dim');
+  const p = win.getBoundingClientRect();
+  const goo = h('div', { class: 'goo', 'aria-hidden': 'true' });
+  root.append(goo);
+  const D = MOTION.sheetClose;
+  const box = (l, t, w, hh) => ({ left: l + 'px', top: t + 'px', width: w + 'px', height: hh + 'px' });
+  goo.animate([
+    { ...box(p.left, p.top, p.width, p.height), borderRadius: '38px', backgroundColor: '#FFFFFF', offset: 0 },
+    { ...box(p.left + p.width * 0.25, p.top, p.width * 0.7, p.height * 0.4), borderRadius: '42% 58% 62% 38% / 30% 36% 64% 70%', backgroundColor: '#FFD3C2', offset: 0.55 },
+    { ...box(o.left, o.top, o.width, o.height), borderRadius: '50%', backgroundColor: '#FFD3C2', offset: 1 },
+  ], { duration: D, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+  win.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: D, fill: 'forwards' });
+  dim.animate([{ opacity: 1 }, { opacity: 0 }], { duration: D, fill: 'forwards' }).finished.then(done, done);
+}
+
+function addField(label, input) { return h('label', { class: 'af' }, h('span', { class: 'lab' }, label), input); }
+function addInput(id, key, props = {}) {
+  return h('input', { id, class: 'field', autocomplete: 'off', ...props, value: add.v[key] ?? '', oninput: e => { add.v[key] = e.target.value; } });
+}
+function addSelect(id, key, options) {
+  const s = h('select', { id, class: 'field', onchange: e => { add.v[key] = e.target.value; } }, options.map(([v, t]) => h('option', { value: v }, t)));
+  s.value = add.v[key] ?? '';
+  return s;
+}
+
+function renderAdd() {
+  const win = $('#addSheet'); if (!win || !add) return;
+  const fam = family();
+  const t = add.type;
+  const types = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Cosa vuoi aggiungere?' }, ADD_TYPES.map(ty =>
+    h('button', { type: 'button', class: 'ty' + (ty.id === t ? ' on' : ''), role: 'radio', 'aria-checked': String(ty.id === t), 'data-type': ty.id,
+      onclick: () => { add.type = ty.id; add.error = ''; renderAdd(); } }, h('span', { class: 'e', 'aria-hidden': 'true' }, ty.icon), ty.label)));
+  const two = [];
+  if (t === 'voce') {
+    two.push(addField('Quantità', addInput('addQty', 'qty', { type: 'text', maxlength: '80', placeholder: '1 confezione' })),
+      addField('Lista', addSelect('addList', 'list', listOpts(l => listKind(l) !== 'premi').map(l => [l.id, (KINDS[listKind(l)] || KINDS.lista).icon + ' ' + listLabel(l)]))));
+  } else if (t === 'evento' || t === 'promemoria') {
+    two.push(addField('Giorno', addInput('addDate', 'date', { type: 'date' })), addField('Ora', addInput('addTime', 'time', { type: 'time' })));
+  } else if (t === 'spesa') {
+    two.push(addField('Importo €', addInput('addAmount', 'amount', { type: 'text', inputmode: 'decimal', placeholder: '0,00' })),
+      addField('Categoria', addSelect('addCat', 'cat', EXPENSE_CATS.map(c => [c.id, c.id]))));
+  } else if (t === 'missione') {
+    two.push(addField('Stelline', addSelect('addStars', 'stars', [1, 2, 3, 4, 5].map(n => [String(n), '⭐'.repeat(n) + ' ' + n]))),
+      addField('Lista Premi', addSelect('addPremi', 'premi', listOpts(l => listKind(l) === 'premi').map(l => [l.id, '⭐ ' + listLabel(l)]))));
+  } else if (t === 'persona') {
+    const used = new Set(fam.members.map(m => m.color));
+    if (add.v.color == null) add.v.color = [...PALETTE.keys()].find(i => !used.has(i)) ?? 0;
+    two.push(h('div', { class: 'af' }, h('span', { class: 'lab', id: 'addColorLab' }, 'Colore'),
+      h('div', { class: 'colors', role: 'radiogroup', 'aria-labelledby': 'addColorLab' }, PALETTE.slice(0, 6).map((c, i) =>
+        h('button', { type: 'button', class: 'sw' + (add.v.color === i ? ' on' : ''), role: 'radio', 'aria-checked': String(add.v.color === i), 'aria-label': 'Colore ' + (i + 1), 'data-color': String(i), style: { '--pc': c.ring, background: c.bg },
+          onclick: () => { add.v.color = i; renderAdd(); } })))),
+      addField('Ruolo', addSelect('addRole', 'role', [['adulto', 'Adulto'], ['bambino', 'Bambino']])));
+  }
+  const people = t === 'persona' ? null : h('div', { class: 'af' }, h('span', { class: 'lab', id: 'addWhoLab' }, 'Per chi?'),
+    h('div', { class: 'people', role: 'radiogroup', 'aria-labelledby': 'addWhoLab' }, fam.members.length ? fam.members.map(m => {
+      const c = PALETTE[m.color % PALETTE.length]; const on = add.v.who === m.name;
+      return h('button', { type: 'button', class: 'pp' + (on ? ' on' : ''), role: 'radio', 'aria-checked': String(on), 'data-who': m.name, style: { '--pc': c.ring, '--bg': c.tint },
+        onclick: () => { add.v.who = on ? '' : m.name; renderAdd(); } }, h('span', { class: 'pa', style: { background: c.bg, color: c.fg } }, initial(m.name)), h('span', { class: 'pn' }, m.name));
+    }) : h('span', { class: 'hint' }, 'Aggiungi le persone di casa con «Persona».')));
+  const focusId = document.activeElement?.id;
+  win.replaceChildren(
+    h('div', { class: 'handle', 'aria-hidden': 'true' }),
+    h('div', { class: 'wh1' }, h('h2', { class: 'wt', id: 'addTitle' }, 'Aggiungi'),
+      h('button', { type: 'button', class: 'wx', id: 'addClose', 'aria-label': 'Chiudi', onclick: () => closeAdd() }, icon('x', { size: 18, width: 2.8, color: '#3E3650' }))),
+    h('form', { id: 'addForm2', class: 'wform', 'data-type': t, onsubmit: e => { e.preventDefault(); saveAdd(); } },
+      h('span', { class: 'lab' }, 'Cosa vuoi aggiungere?'), types,
+      addField('Nome', addInput('addName', 'name', { type: 'text', maxlength: t === 'persona' ? '40' : '120', placeholder: { voce: 'Latte', evento: 'Piscina', spesa: 'Spesa settimanale', missione: 'Rifare il letto', promemoria: 'Sciroppo', persona: 'Nonna' }[t] })),
+      h('div', { class: 'two' }, two),
+      people,
+      add.error ? h('p', { id: 'formError', class: 'err', role: 'alert' }, add.error) : null,
+      h('button', { type: 'submit', id: 'addSave', class: 'save' }, icon('check', { size: 22, width: 3.2, color: '#1F4D38' }), 'Salva')));
+  if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+}
+
+async function saveAdd() {
+  const fam = family();
+  const ul = userLists();
+  const premiKids = Object.fromEntries(ul.filter(l => listKind(l) === 'premi').map(l => [l.id, premiView(l.state).kids.map(k => k.name)]));
+  const res = buildAdd(add.type, add.v, { members: fam.members, lists: ul.map(l => ({ id: l.id, kind: listKind(l), title: listLabel(l) })), premiKids, today: ymd(now()) });
+  if (res.error) { add.error = res.error; renderAdd(); $('#formError')?.scrollIntoView?.({ block: 'nearest' }); return; }
+  const type = add.type, v = add.v;
+  const famOps = [], byList = new Map();
+  for (const w of res.writes) {
+    const id = (w.prefix || '') + nextId();
+    const op = w.prefix === '' ? (s => opSet(s, clock, id, w.fields)) : setRec(id, w.fields);
+    if (w.room === 'family') famOps.push(op); else { if (!byList.has(w.room)) byList.set(w.room, []); byList.get(w.room).push(op); }
+  }
+  if (type === 'evento') calSel = v.date;
+  if (type === 'missione' && v.who) premiKid = v.who;
+  for (const [id, ops] of byList) applyOps(id, ops);
+  if (famOps.length) { const fid = await ensureFamily(); applyOps(fid, famOps); }
+  closeAdd();
+  render(); scheduleSync();
+}
+
 // ---- Render + nav ---------------------------------------------------------------------
 
 const NAV = ['oggi', 'liste', 'calendario', 'spese', 'altro'];
 function screenColor() {
   if (screen === 'liste') {
-    const l = currentId && lists.get(currentId);
-    return l && !isFamily(l) ? SCREEN_COLORS[listKind(l)] || SCREEN_COLORS.lista : SCREEN_COLORS.lista;
+    const l = currentId && currentId !== 'new' && lists.get(currentId);
+    return l && !isFamily(l) ? SCREEN_COLORS[listKind(l)] || SCREEN_COLORS.lista : SCREEN_COLORS.liste;
   }
   return SCREEN_COLORS[screen] || SCREEN_COLORS.altro;
 }
@@ -829,7 +959,12 @@ function render() {
   const keep = new Map();
   if (key === lastKey) for (const el of app.querySelectorAll('input[id], select[id]')) if (!NO_RESTORE.has(el.id) && el.type !== 'checkbox') keep.set(el.id, el.value);
   const views = { oggi: renderOggi, liste: renderListe, calendario: renderCalendario, spese: renderSpese, routine: renderRoutine, altro: renderAltro };
-  app.replaceChildren((views[screen] || renderOggi)());
+  const view = (views[screen] || renderOggi)();
+  if (key !== lastKey) view.classList.add('enter');          // cambio scheda/schermata: 450 ms (solo quando cambia)
+  app.replaceChildren(view);
+  const bars = [...app.querySelectorAll('.prog i[data-to]')];
+  if (bars.length) requestAnimationFrame(() => requestAnimationFrame(() => { for (const b of bars) { b.style.width = b.dataset.to + '%'; progPrev.set(b.dataset.list, Number(b.dataset.to)); } }));
+  popId = null;
   for (const [id, v] of keep) { const el = document.getElementById(id); if (el && el.value !== v && v !== '') el.value = v; }
   if (focusId && key === lastKey) { const el = document.getElementById(focusId); if (el && el.matches('input,select')) el.focus(); }
   if (screen === 'liste' && !currentId && pendingJoin) $('#joinPass')?.focus();
@@ -867,7 +1002,7 @@ async function init() {
   const navItems = [...document.querySelectorAll('#nav .nv')];
   navItems.forEach((b, i) => b.addEventListener('click', () => {
     const s = NAV[i];
-    if (s === 'liste') go('liste', currentId && lists.has(currentId) ? currentId : (userLists()[0]?.id ?? null));
+    if (s === 'liste') go('liste', null);       // v4: «Liste» apre sempre la griglia
     else go(s);
   }));
   liquid = new Liquid($('#nav'), navItems);
@@ -875,6 +1010,7 @@ async function init() {
   window.addEventListener('offline', () => setStatus('offline'));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(100); });
   window.addEventListener('hashchange', handleHash);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && add) closeAdd(); });
   setInterval(() => { if (!document.hidden) syncAll(); }, 15000);
   setInterval(() => {
     for (const el of document.querySelectorAll('[data-timer]')) {

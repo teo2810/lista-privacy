@@ -153,6 +153,14 @@ try {
     await dev.page.click('#addBtn');
     await waitFor(async () => (await items(dev.page)).some(i => i.text === text), 'item ' + text);
   }
+  async function openFirst(dev) {             // UI v4: Liste = griglia di schede, un tocco apre la lista
+    await dev.page.click('#nav-liste');
+    await dev.page.click('.ltile[data-id]');
+    await dev.page.waitForSelector('#items');
+  }
+  const sheetOpen = p => p.waitForFunction(() => document.querySelector('#sheet').dataset.anim === 'open' && !!document.querySelector('#addName'));
+  const sheetClosed = p => p.waitForFunction(() => document.querySelector('#sheet').hidden);
+  async function openSheet(p, sel) { await p.click(sel); await sheetOpen(p); }
   async function relayBlobs(roomId) { return (await (await fetch(RELAY + '/r/' + roomId + '?since=0')).json()).blobs; }
 
   const A = await newDevice('A');
@@ -173,7 +181,7 @@ try {
     await A.page.click('#items li.item:nth-child(2) button.del');
     await waitFor(async () => (await items(A.page)).length === 2, 'Pane eliminato');
     await reload(A);
-    await A.page.click('.listbtn');
+    await openFirst(A);
     const it = await items(A.page);
     assert.deepEqual(it.map(i => i.text), ['Latte', '<img src=x onerror="window.__xss=1">']);
     assert.equal(it[0].done, true);
@@ -236,7 +244,7 @@ try {
     await B.ctx.setOffline(true);
     await B.page.reload();                                      // niente rete: deve arrivare dalla cache del SW
     await B.page.waitForSelector('html[data-ready="1"]');
-    await B.page.click('.listbtn');
+    await openFirst(B);
     assert.ok((await items(B.page)).length >= 3);
     await addItem(B, 'Burro offline');
     await waitFor(async () => (await B.page.getAttribute('#status', 'data-state')) === 'offline', 'stato offline');
@@ -261,7 +269,7 @@ try {
     await C.page.click('#newList');
     await addItem(C, 'Mela');
     await reload(C);
-    await C.page.click('.listbtn');
+    await openFirst(C);
     assert.deepEqual((await items(C.page)).map(i => i.text), ['Mela']);
     await C.ctx.close();
   });
@@ -359,10 +367,13 @@ try {
     assert.equal(await G.page.textContent('#statEvents'), '2');
     await G.page.click('#nav-liste'); await idle(G.page);
     assert.equal(await navColor(G.page), '#C9EFE0');
-    assert.equal(await G.page.textContent('#listTitle'), 'Spesa');
-    assert.deepEqual(await G.page.$$eval('.tabs .tab', t => t.map(x => x.textContent.replace(/[0-9⭐]/g, '').trim())), ['Spesa', 'Compiti', 'Premi', 'To-do']);
+    assert.deepEqual(await G.page.$$eval('.ltile .tn', t => t.map(x => x.textContent.trim())), ['Spesa', 'Compiti', 'Premi', 'To-do', 'Nuova lista']);
     assert.equal(await G.page.getAttribute('#tab-new', 'aria-label'), 'Nuova lista');
-    await G.page.click('.tab[data-kind=premi]'); await idle(G.page);
+    await G.page.click('.ltile[data-kind=spesa]'); await idle(G.page);
+    assert.equal(await G.page.textContent('#listTitle'), 'Spesa');
+    assert.equal(await navColor(G.page), '#C9EFE0');
+    await G.page.click('#backBtn');
+    await G.page.click('.ltile[data-kind=premi]'); await idle(G.page);
     assert.equal(await navColor(G.page), '#FFE7A8');
     await G.page.click('#nav-calendario'); await idle(G.page);
     assert.equal(await navColor(G.page), '#E4DDF8');
@@ -382,11 +393,12 @@ try {
       document.querySelector('#nav-calendario').click();
       const t0 = performance.now();
       const f = () => { max = Math.max(max, p.getBBox().width); moving ||= document.querySelector('#nav').dataset.liquid === 'moving';
-        if (performance.now() - t0 < 700) requestAnimationFrame(f); else res({ max, moving }); };
+        if (performance.now() - t0 < 800) requestAnimationFrame(f); else res({ max, moving }); };
       requestAnimationFrame(f);
     }));
     assert.ok(r.moving, 'stato moving');
     assert.ok(r.max > itemW * 1.4, 'stretch ' + r.max + ' vs ' + itemW);
+    await idle(G.page);
     const endW = await G.page.evaluate(() => document.querySelector('#nav .liquid path').getBBox().width);
     assert.ok(Math.abs(endW - itemW) < 2, 'contratta ' + endW);
     const R = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
@@ -400,22 +412,24 @@ try {
 
   await step('v3: Premi (spunta missione => stelline), Calendario (nuovo evento) e Spese (nuova spesa) persistono dopo reload', async () => {
     await G.page.click('#nav-liste');
-    await G.page.click('.tab[data-kind=premi]');
+    await G.page.click('.ltile[data-kind=premi]');
     assert.equal(await G.page.textContent('#goalCount'), '8 / 10');
     await G.page.click('#items li.kit:nth-child(2) .kcb');
     await waitFor(async () => (await G.page.textContent('#goalCount')) === '9 / 10', 'stelline 9');
     await G.page.click('#nav-calendario');
-    await G.page.click('#eventOpen');
-    await G.page.fill('#evTitle', 'Recita di Natale');
-    await G.page.fill('#evTime', '17:15');
-    await G.page.click('#evSave');
+    await openSheet(G.page, '#calAdd');
+    assert.equal(await G.page.getAttribute('.ty.on', 'data-type'), 'evento');
+    await G.page.fill('#addName', 'Recita di Natale');
+    await G.page.fill('#addTime', '17:15');
+    await G.page.click('#addSave'); await sheetClosed(G.page);
     await waitFor(async () => (await G.page.textContent('#agenda')).includes('Recita di Natale'), 'evento in agenda');
     await G.page.click('#nav-spese');
     const before = await G.page.textContent('#speseTotal');
-    await G.page.click('#expenseOpen');
-    await G.page.fill('#exText', 'Gelato');
-    await G.page.fill('#exAmount', '12,50');
-    await G.page.click('#exSave');
+    await openSheet(G.page, '#expenseOpen');
+    assert.equal(await G.page.getAttribute('.ty.on', 'data-type'), 'spesa');
+    await G.page.fill('#addName', 'Gelato');
+    await G.page.fill('#addAmount', '12,50');
+    await G.page.click('#addSave'); await sheetClosed(G.page);
     await waitFor(async () => (await G.page.textContent('#speseTotal')) !== before, 'totale aggiornato');
     const cents = s => Number(s.replace(/[^0-9]/g, ''));
     assert.equal(cents(await G.page.textContent('#speseTotal')) - cents(before), 1250);
@@ -431,8 +445,9 @@ try {
     const before = await G.page.textContent('#speseTotal');
     const n0 = (await G.page.$$('#expenses li.exp')).length;
     const attempt = async amt => {
-      if (!(await G.page.$('#expenseForm'))) await G.page.click('#expenseOpen');
-      await G.page.fill('#exText', 'Prova importo'); await G.page.fill('#exAmount', amt); await G.page.click('#exSave');
+      if (await G.page.$eval('#sheet', e => e.hidden)) await openSheet(G.page, '#expenseOpen');
+      await G.page.fill('#addName', 'Prova importo'); await G.page.fill('#addAmount', amt); await G.page.click('#addSave');
+      await G.page.waitForSelector('#formError');
       return G.page.textContent('#formError');
     };
     assert.match(await attempt('0'), /maggiore di zero/);
@@ -444,16 +459,17 @@ try {
     assert.match(await attempt('abc'), /Inserisci descrizione e importo/);
     assert.equal(await G.page.textContent('#speseTotal'), before, 'totale invariato');
     assert.equal((await G.page.$$('#expenses li.exp')).length, n0, 'nessuna spesa aggiunta');
-    await G.page.click('#expenseOpen');
+    await G.page.click('#addClose'); await sheetClosed(G.page);
   });
 
   await step('v3: persona e note mostrate una sola volta (Calendario, agenda, Oggi)', async () => {
     const dup = /(.{3,}?) · \1(?![\p{L}\p{N}])/u;
     await G.page.click('#nav-calendario');
     for (const [title, who, note] of [['Gita al lago', '', 'Tutta la famiglia'], ['Compleanno di Nico', 'Nico', '']]) {
-      await G.page.click('#eventOpen');
-      await G.page.fill('#evTitle', title); await G.page.selectOption('#evWho', who); await G.page.fill('#evNote', note);
-      await G.page.click('#evSave');
+      await openSheet(G.page, '#calAdd');
+      await G.page.fill('#addName', title);
+      if (who) await G.page.click('.pp[data-who="' + who + '"]');
+      await G.page.click('#addSave'); await sheetClosed(G.page);
       await waitFor(async () => (await G.page.textContent('#agenda')).includes(title), 'evento ' + title);
     }
     const sub = async t => G.page.$eval('#agenda .agi:has(.n:text-is("' + t + '")) .agt', e => e.textContent);
@@ -481,12 +497,13 @@ try {
   await step('v3: layout 390 px: «+» sempre visibile (>=48), sfumatura sotto la barra senza bloccare i tap, giorni/chip >=44, titoli card Oggi allineati', async () => {
     await G.page.setViewportSize({ width: 390, height: 844 });
     await G.page.click('#nav-liste');
-    const b = await G.page.$eval('#tab-new', e => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, w: r.width, h: r.height }; });
-    assert.ok(b.x >= 0 && b.r <= 390 && b.w >= 48 && b.h >= 48, JSON.stringify(b));
-    await G.page.click('.tabs .tab:last-child');                    // fascia scorsa fino in fondo: il «+» resta dov'è
-    assert.deepEqual(await G.page.$eval('#tab-new', e => Math.round(e.getBoundingClientRect().right)), Math.round(b.r));
+    for (const sel of ['#addTop']) {
+      const b = await G.page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, w: r.width, h: r.height }; });
+      assert.ok(b.x >= 0 && b.r <= 390 && b.w >= 48 && b.h >= 48, JSON.stringify(b));
+    }
     await G.page.click('#tab-new');
     assert.ok(await G.page.isVisible('#newForm'), 'form Nuova lista');
+    await G.page.click('#backBtn');
     const fade = await G.page.$eval('.navfade', e => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return { pe: s.pointerEvents, bg: s.backgroundImage, pos: s.position, top: r.top, bottom: r.bottom, vh: innerHeight }; });
     assert.equal(fade.pe, 'none'); assert.match(fade.bg, /gradient/); assert.equal(fade.pos, 'fixed'); assert.equal(Math.round(fade.bottom), fade.vh);
     await G.page.click('#nav-oggi');
@@ -557,48 +574,43 @@ try {
     }
   });
 
-  await step('v3 giro 2: schede Liste (To-do compreso) tutte intere e non coperte dal «+» a 320/360/390/414, anche con 6 liste; «+» >= 48 sempre visibile', async () => {
+  await step('v4: Liste a griglia 2 colonne (icona, nome 22 px, conteggio, avatar con anello), «Nuova lista» tratteggiata per ultima, a 320/360/390/414 anche con 6 liste', async () => {
     await G.page.click('#nav-liste');
-    const created = [];
     for (const name of ['Gita', 'Festa']) {
       await G.page.click('#tab-new');
       await G.page.fill('#newTitle', name); await G.page.click('#newList');
-      await waitFor(async () => (await G.page.$$eval('.tabs .tab', t => t.map(x => x.textContent))).some(x => x.startsWith(name)), 'lista ' + name);
-      created.push(name);
+      await G.page.waitForSelector('#listTitle');
+      await G.page.click('#backBtn');
+      await waitFor(async () => (await G.page.$$eval('.ltile .tn', t => t.map(x => x.textContent))).includes(name), 'lista ' + name);
     }
-    assert.equal((await G.page.$$('.tabs .tab')).length, 6);
+    assert.equal((await G.page.$$('.ltile[data-id]')).length, 6);
     for (const w of [320, 360, 390, 414]) {
       await G.page.setViewportSize({ width: w, height: 844 }); await G.page.waitForTimeout(250);
       const r = await G.page.evaluate(() => {
-        const plus = document.querySelector('#tab-new').getBoundingClientRect();
-        const hit = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
-        const tabs = [...document.querySelectorAll('.tabs .tab')].map(t => {
-          const b = t.getBoundingClientRect(); const tl = t.querySelector('.tl');
-          const overlap = !(b.right <= plus.left + 0.5 || b.left >= plus.right - 0.5 || b.bottom <= plus.top + 0.5 || b.top >= plus.bottom - 0.5);
-          const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
-          const top = document.elementFromPoint(cx, cy);
-          return { t: t.textContent.trim(), inside: b.left >= 0 && b.right <= innerWidth + 0.5, overlap, hittable: !!top && (top === t || t.contains(top)), ell: tl.scrollWidth > tl.clientWidth + 1 };
-        });
-        const tabsBox = document.querySelector('.tabs');
-        return { tabs, plus: { inside: plus.left >= 0 && plus.right <= innerWidth + 0.5, w: plus.width, h: plus.height, hit: !!hit && (hit === document.querySelector('#tab-new') || document.querySelector('#tab-new').contains(hit)) },
-          tabsScroll: tabsBox.scrollWidth > tabsBox.clientWidth + 1, hscroll: document.documentElement.scrollWidth > innerWidth };
+        const tiles = [...document.querySelectorAll('.ltile')].map(t => { const b = t.getBoundingClientRect(); return { t: t.querySelector('.tn').textContent, l: b.left, r: b.right, top: Math.round(b.top), w: b.width, h: b.height, fs: parseFloat(getComputedStyle(t.querySelector('.tn')).fontSize), icon: t.querySelector('.ti')?.textContent || 'svg', dashed: getComputedStyle(t).borderStyle, cnt: t.querySelector('.tc')?.textContent || '', rings: [...t.querySelectorAll('.avs .a')].map(a => getComputedStyle(a).boxShadow) }; });
+        return { tiles, cols: new Set(tiles.map(t => Math.round(t.l))).size, hscroll: document.documentElement.scrollWidth > innerWidth };
       });
-      assert.equal(r.tabs.length, 6);
-      assert.ok(r.tabs.some(t => t.t.startsWith('To-do')), 'To-do presente');
-      const bad = r.tabs.filter(t => !t.inside || t.overlap || !t.hittable || t.ell);
-      assert.deepEqual(bad, [], 'schede non intere/coperte a ' + w + ': ' + JSON.stringify(bad));
-      assert.ok(r.plus.inside && r.plus.w >= 48 && r.plus.h >= 48 && r.plus.hit, '«+» a ' + w + ': ' + JSON.stringify(r.plus));
-      assert.equal(r.tabsScroll, false, 'scorrimento orizzontale delle schede a ' + w);
-      assert.equal(r.hscroll, false, 'scorrimento orizzontale pagina a ' + w);
+      assert.equal(r.cols, 2, 'due colonne a ' + w);
+      assert.equal(r.tiles.length, 7);
+      assert.equal(r.tiles.at(-1).t, 'Nuova lista'); assert.equal(r.tiles.at(-1).dashed, 'dashed');
+      for (const t of r.tiles) assert.ok(t.l >= 0 && t.r <= w + 0.5 && t.h >= 140 && t.w >= 120, 'scheda ' + JSON.stringify(t));
+      for (const t of r.tiles.slice(0, 4)) { assert.ok(t.fs >= (w < 375 ? 19 : 22), 'nome ' + t.fs); assert.ok(t.cnt.length > 0); }
+      assert.equal(r.tiles[0].icon, '🛒');
+      assert.ok(r.tiles[0].rings.length >= 1 && r.tiles[0].rings.every(x => /inset/.test(x)), 'anello avatar');
+      assert.equal(r.hscroll, false);
     }
-    // To-do si apre con un tap diretto (senza scorrere) a 360
     await G.page.setViewportSize({ width: 360, height: 844 });
-    await G.page.click('.tabs .tab[data-kind=todo]');
+    await G.page.click('.ltile[data-kind=todo]');
     await waitFor(async () => (await G.page.textContent('#listTitle')) === 'To-do', 'To-do aperto');
-    // il «+» apre ancora il form Nuova lista
-    await G.page.click('#tab-new');
-    assert.ok(await G.page.isVisible('#newForm'));
     await G.page.setViewportSize({ width: 420, height: 800 });
+    // rimuove le 2 liste di prova (la griglia torna a 4 + Nuova)
+    for (const name of ['Gita', 'Festa']) {
+      await G.page.click('#nav-liste');
+      await G.page.click('.ltile:has(.tn:text-is("' + name + '"))');
+      G.page.once('dialog', d => d.accept());
+      await G.page.click('#deleteListBtn');
+      await waitFor(async () => !(await G.page.$('.ltile:has(.tn:text-is("' + name + '"))')), 'rimossa ' + name);
+    }
   });
 
   await step('v3 giro 2: sottotitolo «N liste · condivise con la famiglia» su una riga a 320/360/390/414; intestazioni senza sovrapposizioni', async () => {
@@ -625,14 +637,13 @@ try {
   await step('v3 giro 2: Spese accetta «1.000» e «1.000.000» (punto delle migliaia) e salva 1000 / 1000000', async () => {
     await G.page.click('#nav-spese');
     for (const [amt, shown] of [['1.000', '€ 1.000,00'], ['1.000.000', '€ 1.000.000,00'], ['2.500,50', '€ 2.500,50']]) {
-      if (!(await G.page.$('#expenseForm'))) await G.page.click('#expenseOpen');
+      await openSheet(G.page, '#expenseOpen');
       const n0 = (await G.page.$$('#expenses li.exp')).length;
-      await G.page.fill('#exText', 'Migliaia ' + amt); await G.page.fill('#exAmount', amt); await G.page.click('#exSave');
+      await G.page.fill('#addName', 'Migliaia ' + amt); await G.page.fill('#addAmount', amt); await G.page.click('#addSave'); await sheetClosed(G.page);
       await waitFor(async () => (await G.page.$$('#expenses li.exp')).length === n0 + 1, 'spesa ' + amt);
       const row = await G.page.$$eval('#expenses li.exp', (els, a) => els.find(x => x.querySelector('.nm')?.textContent === 'Migliaia ' + a)?.querySelector('.amt')?.textContent, amt);
       assert.equal(row, shown, 'importo salvato per ' + amt);
     }
-    if (await G.page.$('#expenseForm')) await G.page.click('#expenseOpen');
   });
 
   await step('v3 giro 2: chip persona del Calendario tutti interi dentro lo schermo a 360/390/414 (>= 44 px)', async () => {
@@ -650,6 +661,137 @@ try {
     assert.equal(await G.page.getAttribute('.chips .chip[data-who="Nico"]', 'aria-pressed'), 'true');
     await G.page.click('.chips .chip:first-child');
     await G.page.setViewportSize({ width: 420, height: 800 });
+  });
+
+  await step('v4: senza scroll a 390x844 (e 360/320) su Oggi, Liste e Calendario; card Spese e Routine intere sopra la barra', async () => {
+    // device nuovo con i soli dati demo (gli altri passi aggiungono eventi/spese di prova: elenchi lunghi => scroll ammesso)
+    const V = await newDevice('V');
+    await open(V); await V.page.click('#nav-altro'); await V.page.click('#demoBtn'); await V.page.waitForSelector('#statItems');
+    for (const w of [390, 360, 320]) {
+      await V.page.setViewportSize({ width: w, height: 844 });
+      for (const sc of ['oggi', 'liste', 'calendario']) {
+        await V.page.click('#nav-' + sc); await V.page.waitForTimeout(500);
+        const r = await V.page.evaluate(() => {
+          const nav = document.querySelector('#nav').getBoundingClientRect().top;
+          const bottom = Math.max(...[...document.querySelectorAll('#app .screen > *')].map(e => e.getBoundingClientRect().bottom));
+          const cards = ['#cardSpese', '.grid > section.card:last-child'].map(s => document.querySelector(s)?.getBoundingClientRect().bottom ?? 0);
+          return { scroll: document.documentElement.scrollHeight > innerHeight, bottom, nav, cards };
+        });
+        assert.equal(r.scroll, false, 'scroll in ' + sc + ' a ' + w + ' ' + JSON.stringify(r));
+        assert.ok(r.bottom <= r.nav, 'contenuto sotto la barra in ' + sc + ' a ' + w);
+        if (sc === 'oggi') for (const c of r.cards) assert.ok(c > 0 && c <= r.nav, 'card Spese/Routine tagliata a ' + w);
+      }
+    }
+    await V.ctx.close();
+  });
+
+  await step('v4: ogni «+» apre la stessa finestra «Aggiungi» col tipo della schermata preselezionato (6 tessere, Nome, 2 campi, Per chi?, Salva)', async () => {
+    const cases = [['#nav-liste', '#addTop', 'voce', ['addQty', 'addList']], ['#nav-calendario', '#calAdd', 'evento', ['addDate', 'addTime']], ['#nav-spese', '#expenseOpen', 'spesa', ['addAmount', 'addCat']],
+      ['#nav-oggi', '#addMemberHome', 'persona', ['addRole']], ['#nav-altro', '#memberOpen', 'persona', ['addRole']]];
+    for (const [nav, plus, type, fields] of cases) {
+      await G.page.click(nav);
+      await openSheet(G.page, plus);
+      const r = await G.page.evaluate(() => ({ tiles: [...document.querySelectorAll('#addSheet .ty')].map(t => t.dataset.type), on: document.querySelector('.ty.on').dataset.type, ids: [...document.querySelectorAll('#addSheet input[id], #addSheet select[id]')].map(e => e.id), people: document.querySelectorAll('#addSheet .pp').length, save: document.querySelector('#addSave').getBoundingClientRect().height, modal: document.querySelector('#addSheet').getAttribute('aria-modal'), inert: document.querySelector('#app').inert }));
+      assert.deepEqual(r.tiles, ['voce', 'evento', 'spesa', 'missione', 'promemoria', 'persona']);
+      assert.equal(r.on, type, plus);
+      for (const f of ['addName', ...fields]) assert.ok(r.ids.includes(f), f + ' in ' + type);
+      assert.equal(r.people, type === 'persona' ? 0 : 4);
+      assert.ok(r.save >= 56); assert.equal(r.modal, 'true'); assert.equal(r.inert, true);
+      await G.page.keyboard.press('Escape'); await sheetClosed(G.page);
+    }
+    // Routine -> Promemoria; Premi -> Missione (bambino preselezionato)
+    await G.page.click('#nav-altro'); await G.page.click('#goRoutine');
+    await openSheet(G.page, '#routineOpen'); assert.equal(await G.page.getAttribute('.ty.on', 'data-type'), 'promemoria'); await G.page.click('#addClose'); await sheetClosed(G.page);
+    await G.page.click('#nav-liste'); await G.page.click('.ltile[data-kind=premi]');
+    await openSheet(G.page, '#addTop'); assert.equal(await G.page.getAttribute('.ty.on', 'data-type'), 'missione');
+    assert.equal(await G.page.getAttribute('.pp.on', 'data-who'), await G.page.getAttribute('.jar.on', 'data-kid'));
+    await G.page.click('#addClose'); await sheetClosed(G.page);
+  });
+
+  await step('v4: ogni tipo salva davvero (voce, evento, spesa con punto delle migliaia, missione, promemoria, persona) e persiste; validazioni v3', async () => {
+    const p = G.page;
+    const save = async () => { await p.click('#addSave'); await sheetClosed(p); };
+    // voce lista
+    await p.click('#nav-liste'); await openSheet(p, '#addTop');
+    await p.fill('#addName', 'Biscotti v4'); await p.fill('#addQty', '2 pacchi'); await p.click('.pp[data-who="Lia"]'); await save();
+    await p.click('.ltile[data-kind=spesa]');
+    assert.ok((await items(p)).some(i => i.text === 'Biscotti v4'));
+    assert.ok((await p.textContent('#items')).includes('2 pacchi'));
+    // evento
+    await p.click('#nav-calendario'); await openSheet(p, '#calAdd');
+    await p.click('.ty[data-type=evento]'); await p.fill('#addName', 'Saggio di danza'); await p.fill('#addTime', '19:00'); await p.click('.pp[data-who="Lia"]'); await save();
+    assert.ok((await p.textContent('#agenda')).includes('Saggio di danza'));
+    assert.equal(await p.$eval('#agenda .agi:has(.n:text-is("Saggio di danza"))', e => e.dataset.who), 'Lia');
+    // spesa: punto delle migliaia + rifiuti
+    await p.click('#nav-spese'); await openSheet(p, '#expenseOpen');
+    await p.fill('#addName', 'Divano v4'); await p.fill('#addAmount', '0'); await p.click('#addSave');
+    assert.match(await p.textContent('#formError'), /maggiore di zero/);
+    await p.fill('#addAmount', '-3'); await p.click('#addSave'); assert.match(await p.textContent('#formError'), /negativo/);
+    await p.fill('#addAmount', '1.000.001'); await p.click('#addSave'); assert.match(await p.textContent('#formError'), /troppo alto/i);
+    await p.fill('#addAmount', '1.200'); await p.selectOption('#addCat', 'Casa'); await save();
+    assert.equal(await p.$$eval('#expenses li.exp', els => els.find(x => x.querySelector('.nm').textContent === 'Divano v4')?.querySelector('.amt').textContent), '€ 1.200,00');
+    // missione (per un bambino della lista Premi)
+    await p.click('#nav-liste'); await p.click('.ltile[data-kind=premi]');
+    await openSheet(p, '#missionOpen');
+    assert.equal(await p.getAttribute('.ty.on', 'data-type'), 'missione');
+    await p.fill('#addName', 'Dare da mangiare al gatto'); await p.selectOption('#addStars', '3'); await p.click('.pp[data-who="Nico"]'); await save();
+    await waitFor(async () => (await p.textContent('#items')).includes('Dare da mangiare al gatto'), 'missione');
+    assert.equal(await p.$$eval('#items li.kit', els => els.find(x => x.textContent.includes('gatto'))?.querySelectorAll('.stars svg').length), 3);
+    // missione senza persona -> errore
+    await openSheet(p, '#addTop'); await p.click('.pp.on'); await p.fill('#addName', 'Senza bimbo'); await p.click('#addSave');
+    assert.match(await p.textContent('#formError'), /per chi/i); await p.click('#addClose'); await sheetClosed(p);
+    // promemoria
+    await p.click('#nav-altro'); await p.click('#goRoutine'); await openSheet(p, '#routineOpen');
+    await p.fill('#addName', 'Merenda v4'); await p.fill('#addTime', '16:00'); await p.click('.pp[data-who="Nico"]'); await save();
+    assert.ok((await p.textContent('#routines')).includes('Merenda v4'));
+    // persona
+    await p.click('#nav-oggi'); await openSheet(p, '#addMemberHome');
+    await p.fill('#addName', 'Nonna'); await p.click('.sw[data-color="4"]'); await save();
+    assert.ok(await p.$('.hf[data-who="Nonna"]'));
+    await reload(G);
+    await p.click('#nav-altro'); assert.ok((await p.textContent('#members')).includes('Nonna'));
+    await p.click('#goRoutine'); assert.ok((await p.textContent('#routines')).includes('Merenda v4'));
+    await p.click('#nav-spese'); assert.ok((await p.textContent('#expenses')).includes('Divano v4'));
+    await p.click('#nav-calendario'); assert.ok((await p.textContent('#agenda')).includes('Saggio di danza'));
+  });
+
+  await step('v4: durate animazioni (liquido 750, finestra 700/550, schermata 450, barra 550, spunta 400) e reduced-motion', async () => {
+    const p = G.page;
+    const css = await p.evaluate(() => { const r = getComputedStyle(document.documentElement); return ['--t-liquid', '--t-sheet-open', '--t-sheet-close', '--t-screen', '--t-progress', '--t-check'].map(v => r.getPropertyValue(v).trim()); });
+    assert.deepEqual(css, ['750ms', '700ms', '550ms', '450ms', '550ms', '400ms']);
+    const { MOTION, DURATION } = await import('../../src/liquid.js');
+    assert.equal(DURATION, 750); assert.deepEqual({ ...MOTION }, { liquid: 750, sheetOpen: 700, sheetClose: 550, screen: 450, progress: 550, check: 400 });
+    await p.click('#nav-oggi'); await p.click('#nav-calendario');
+    assert.equal(await p.$eval('#app .screen', e => getComputedStyle(e).animationDuration), '0.45s');
+    await p.click('#nav-liste'); await p.click('.ltile[data-kind=spesa]');
+    assert.equal(await p.$eval('.prog i', e => getComputedStyle(e).transitionDuration), '0.55s');
+    await p.click('#nav-liste');
+    await p.click('#addTop');
+    const open = await p.evaluate(() => ({ anim: document.querySelector('#sheet').dataset.anim, d: document.getAnimations().map(a => a.effect.getTiming().duration) }));
+    assert.equal(open.anim, 'opening'); assert.ok(open.d.includes(700), 'apertura ' + open.d);
+    assert.ok(await p.$('#sheet .goo'), 'goccia');
+    await sheetOpen(p);
+    await p.click('#addClose');
+    const close = await p.evaluate(() => ({ anim: document.querySelector('#sheet').dataset.anim, d: document.getAnimations().map(a => a.effect.getTiming().duration) }));
+    assert.equal(close.anim, 'closing'); assert.ok(close.d.includes(550), 'chiusura ' + close.d);
+    await sheetClosed(p);
+    await p.click('.ltile[data-kind=premi]');
+    await p.click('#items li.kit:nth-child(1) .kcb');
+    assert.equal(await p.$eval('#items li.kit:nth-child(1) .kcb', e => [e.classList.contains('pop'), getComputedStyle(e).animationDuration].join()), 'true,0.4s');
+    await p.click('#items li.kit:nth-child(1) .kcb');
+    // reduced motion: niente animazioni CSS, finestra subito aperta/chiusa, liquido senza stretch
+    const R = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    const rp = await R.newPage();
+    rp.on('pageerror', e => errors.push('R: ' + e.message));
+    await rp.goto(WEB_URL + '/'); await rp.waitForSelector('html[data-ready="1"]');
+    await rp.click('#nav-liste');
+    assert.equal(await rp.$eval('#app .screen', e => getComputedStyle(e).animationName), 'none');
+    await rp.click('#addTop');
+    assert.equal(await rp.$eval('#sheet', e => e.dataset.anim), 'open');
+    assert.equal(await rp.evaluate(() => document.getAnimations().length), 0);
+    await rp.click('#addClose');
+    assert.equal(await rp.$eval('#sheet', e => e.hidden), true);
+    await R.close();
   });
 
   await step('nessun errore JS/console durante i flussi', async () => {

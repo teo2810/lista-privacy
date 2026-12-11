@@ -101,7 +101,7 @@ test('indicatore liquido: la testa parte prima, la coda resta indietro, poi si c
   assert.ok(liquidPath(8, 73, 36, 28, 65).startsWith('M'));
   assert.equal(mix('#FFD3C2', '#C9EFE0', 0), '#FFD3C2');
   assert.equal(mix('#FFD3C2', '#C9EFE0', 1), '#C9EFE0');
-  assert.ok(DURATION >= 380 && DURATION <= 460);
+  assert.equal(DURATION, 750);                       // v4: più lento
 });
 
 test('checkAmount: rifiuta 0, negativi, non numeri e oltre il limite (messaggi in italiano)', () => {

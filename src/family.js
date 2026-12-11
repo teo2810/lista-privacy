@@ -9,32 +9,34 @@ export const SCREEN_COLORS = {
   calendario: '#E4DDF8',// lilla
   compiti: '#FFE2C4',   // albicocca
   todo: '#CFE0FA',      // azzurro
-  lista: '#D3EDF7',     // celeste (liste personalizzate e scheda Nuova)
+  lista: '#D3EDF7',     // celeste (liste personalizzate)
+  liste: '#C9EFE0',     // griglia delle liste (menta, come nel mockup v4)
   spese: '#DDEFC9',     // pistacchio
   routine: '#F8DCE6',   // rosa
   altro: '#ECE6DD',     // sabbia
 };
 
 export const KINDS = {
-  spesa: { label: 'Spesa', dot: '#1E9A6E', unit: 'presi' },
-  compiti: { label: 'Compiti', dot: '#E0A33A', unit: 'fatti' },
-  premi: { label: 'Premi', dot: '#F2B63D', unit: 'fatte' },
-  todo: { label: 'To-do', dot: '#5B8FC7', unit: 'fatti' },
-  lista: { label: 'Lista', dot: '#3FA3C2', unit: 'fatte' },
+  spesa: { label: 'Spesa', dot: '#1E9A6E', unit: 'presi', icon: '🛒', tile: '#D8F3E3', open: 'da prendere' },
+  compiti: { label: 'Compiti', dot: '#E0A33A', unit: 'fatti', icon: '📚', tile: '#DCEBFC', open: 'da fare' },
+  premi: { label: 'Premi', dot: '#F2B63D', unit: 'fatte', icon: '⭐', tile: '#FFF0BF', open: 'da fare' },
+  todo: { label: 'To-do', dot: '#5B8FC7', unit: 'fatti', icon: '✅', tile: '#E8E1FA', open: 'da fare' },
+  lista: { label: 'Lista', dot: '#3FA3C2', unit: 'fatte', icon: '📝', tile: '#FFE6D6', open: 'da fare' },
 };
 export const FAMILY_KIND = 'famiglia';
 
+// v4: colore persona evidente. ring = anello/bordo/fascia; bg/fg = avatar (testo >= 4,5:1); tint/bd = sfondo e bordo eventi.
 export const PALETTE = [
-  { dot: '#E08A66', bg: '#F6D9CC', fg: '#9A4A2E' },
-  { dot: '#5B8FC7', bg: '#CFE0F2', fg: '#2E5A8A' },
-  { dot: '#D9B23A', bg: '#F7E8B8', fg: '#745709' },
-  { dot: '#5FA873', bg: '#D4EBD8', fg: '#2F6E45' },
-  { dot: '#8A6FD1', bg: '#E4DDF8', fg: '#4A3C86' },
-  { dot: '#D9668F', bg: '#F8DCE6', fg: '#8A2E50' },
-  { dot: '#3FA3C2', bg: '#D3EDF7', fg: '#1F5E73' },
-  { dot: '#1E9A6E', bg: '#C9EFE0', fg: '#13664A' },
+  { dot: '#E89A78', ring: '#E89A78', bg: '#F6D9CC', fg: '#8A3F24', tint: '#FDEBE3', bd: '#F2C6B2' },   // pesca (Mamma)
+  { dot: '#7FA9DC', ring: '#7FA9DC', bg: '#CFE0F2', fg: '#2B5585', tint: '#E6F0FB', bd: '#BDD3EF' },   // azzurro (Papà)
+  { dot: '#E0B53A', ring: '#E0B53A', bg: '#F7E8B8', fg: '#6B5008', tint: '#FDF3D6', bd: '#EFD98F' },   // giallo (Lia)
+  { dot: '#7FC496', ring: '#7FC496', bg: '#D4EBD8', fg: '#2B6A41', tint: '#E3F5E9', bd: '#B5E0C3' },   // verde (Nico)
+  { dot: '#8A6FD1', ring: '#8A6FD1', bg: '#E4DDF8', fg: '#4A3C86', tint: '#EFEAFB', bd: '#CFC3F0' },
+  { dot: '#D9668F', ring: '#D9668F', bg: '#F8DCE6', fg: '#8A2E50', tint: '#FCEAF0', bd: '#F0C2D3' },
+  { dot: '#3FA3C2', ring: '#3FA3C2', bg: '#D3EDF7', fg: '#1F5E73', tint: '#E6F5FA', bd: '#B5DEEC' },
+  { dot: '#1E9A6E', ring: '#1E9A6E', bg: '#C9EFE0', fg: '#13664A', tint: '#E3F6EE', bd: '#A9E0CA' },
 ];
-export const FAMILY_COLOR = { dot: '#1E9A6E', bg: '#E3F3EB', fg: '#13664A' };
+export const FAMILY_COLOR = { dot: '#1E9A6E', ring: '#1E9A6E', bg: '#E3F3EB', fg: '#13664A', tint: '#E3F6EE', bd: '#A9E0CA' };
 
 export const EXPENSE_CATS = [
   { id: 'Alimentari', color: '#1E9A6E' },
@@ -149,7 +151,7 @@ export function familyView(states) {
     .sort((a, b) => (a.date + (a.time || '99') < b.date + (b.time || '99') ? -1 : 1));
   const expenses = all('x_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), amount: fv(r, 'amount', 0), cat: fv(r, 'cat') || 'Altro', who: fv(r, 'who'), date: fv(r, 'date') }))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  const routines = all('r_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), time: fv(r, 'time'), who: fv(r, 'who'), kind: fv(r, 'kind') || 'promemoria', mins: fv(r, 'mins', 0), date: fv(r, 'date'), icon: fv(r, 'icon'), note: fv(r, 'note') }))
+  const routines = all('r_').filter(r => fv(r, 'text')).map(r => ({ id: r.id, text: fv(r, 'text'), time: fv(r, 'time'), day: fv(r, 'day'), who: fv(r, 'who'), kind: fv(r, 'kind') || 'promemoria', mins: fv(r, 'mins', 0), date: fv(r, 'date'), icon: fv(r, 'icon'), note: fv(r, 'note') }))
     .sort((a, b) => ((a.time || '99') < (b.time || '99') ? -1 : 1));
   return { members, events, expenses, routines };
 }
@@ -233,4 +235,71 @@ export function demoData(today = new Date()) {
       { text: 'Timer schermo', time: '18:00', who: 'Nico', kind: 'timer', mins: 30, icon: '⏱️' },
       { text: 'Sciroppo', time: '20:00', who: 'Lia', kind: 'promemoria', icon: '💊', note: 'promemoria locale' }],
   };
+}
+
+// ---- v4: finestra «Aggiungi» comune (logica pura, testabile) --------------------
+export const ADD_TYPES = [
+  { id: 'voce', label: 'Voce lista', icon: '🛒' },
+  { id: 'evento', label: 'Evento', icon: '📅' },
+  { id: 'spesa', label: 'Spesa', icon: '🧾' },
+  { id: 'missione', label: 'Missione', icon: '⭐' },
+  { id: 'promemoria', label: 'Promemoria', icon: '⏰' },
+  { id: 'persona', label: 'Persona', icon: '👤' },
+];
+/** Tipo preselezionato in base alla schermata da cui si apre la finestra. */
+export function defaultAddType(screen, listKind = '') {
+  if (screen === 'liste') return listKind === 'premi' ? 'missione' : 'voce';
+  return { calendario: 'evento', spese: 'spesa', routine: 'promemoria', altro: 'persona', oggi: 'persona' }[screen] || 'voce';
+}
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+/**
+ * Valida i campi della finestra e dice cosa salvare.
+ * v = { name, qty, list, date, time, amount, cat, stars, premi, color, role, who }
+ * ctx = { members:[{name,color}], lists:[{id,kind,title}], premiKids:{ [listId]: [nomi] }, today:'YYYY-MM-DD' }
+ * -> { error } | { writes: [{ room: 'family'|listId, prefix, fields }], go }
+ */
+export function buildAdd(type, v, ctx) {
+  const name = String(v.name || '').trim().slice(0, 120);
+  const who = v.who || '';
+  if (type === 'spesa') {
+    const amount = parseEuro(v.amount);
+    if (!name) return { error: 'Inserisci descrizione e importo (es. 12,50).' };
+    const bad = checkAmount(amount);
+    if (bad) return { error: bad };
+    const cat = EXPENSE_CATS.some(c => c.id === v.cat) ? v.cat : 'Altro';
+    return { writes: [{ room: 'family', prefix: 'x_', fields: { text: name, amount, cat, who, date: ctx.today } }], go: 'spese' };
+  }
+  if (!name) return { error: type === 'persona' ? 'Inserisci il nome (o un soprannome).' : 'Inserisci un nome.' };
+  if (type === 'voce') {
+    const l = ctx.lists.find(x => x.id === v.list && x.kind !== 'premi');
+    if (!l) return { error: 'Scegli una lista (o creane una con «Nuova lista»).' };
+    return { writes: [{ room: l.id, prefix: '', fields: { text: name, note: String(v.qty || '').trim().slice(0, 80), who, done: false, del: false } }], go: 'liste' };
+  }
+  if (type === 'evento' || type === 'promemoria') {
+    const date = v.date || ctx.today;
+    if (!YMD.test(date)) return { error: 'Scegli il giorno.' };
+    const time = v.time && HM.test(v.time) ? v.time : '';
+    if (v.time && !time) return { error: 'Ora non valida (es. 16:30).' };
+    if (type === 'evento') return { writes: [{ room: 'family', prefix: 'e_', fields: { text: name, date, time, who, note: '' } }], go: 'calendario' };
+    return { writes: [{ room: 'family', prefix: 'r_', fields: { text: name, time, day: date, who, kind: 'promemoria', mins: 0, icon: '⏰', note: '', date: '' } }], go: 'routine' };
+  }
+  if (type === 'missione') {
+    const l = ctx.lists.find(x => x.id === v.premi && x.kind === 'premi');
+    if (!l) return { error: 'Scegli una lista Premi (o creane una con «Nuova lista»).' };
+    if (!who) return { error: 'Scegli per chi è la missione.' };
+    const stars = Math.min(5, Math.max(1, Math.round(Number(v.stars) || 1)));
+    const writes = [];
+    if (!(ctx.premiKids?.[l.id] || []).includes(who)) writes.push({ room: l.id, prefix: 'kid_', fields: { text: who, stars: 0 } });
+    writes.push({ room: l.id, prefix: '', fields: { text: name, who, stars, icon: '⭐', note: stars + (stars === 1 ? ' stellina' : ' stelline'), done: false, del: false } });
+    return { writes, go: 'liste' };
+  }
+  if (type === 'persona') {
+    if (ctx.members.some(m => m.name.toLocaleLowerCase('it') === name.toLocaleLowerCase('it'))) return { error: 'C\'è già una persona con questo nome.' };
+    const used = new Set(ctx.members.map(m => m.color));
+    const free = [...PALETTE.keys()].find(i => !used.has(i)) ?? ctx.members.length % PALETTE.length;
+    const color = Number.isInteger(v.color) && v.color >= 0 && v.color < PALETTE.length ? v.color : free;
+    return { writes: [{ room: 'family', prefix: 'm_', fields: { text: name.slice(0, 40), color, kind: v.role === 'bambino' ? 'bambino' : 'adulto' } }], go: null };
+  }
+  return { error: 'Tipo sconosciuto.' };
 }

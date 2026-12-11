@@ -1,8 +1,10 @@
 // Indicatore "liquido" della barra in basso: pillola SVG separata dietro le voci.
 // Il bordo anteriore parte subito verso la nuova voce, la coda resta indietro (goccia con strozzatura,
-// gradiente dal vecchio al nuovo colore), poi la coda recupera con un leggero rimbalzo. ~420 ms.
+// gradiente dal vecchio al nuovo colore), poi la coda recupera con un leggero rimbalzo. v4: ~750 ms (più lento, leggibile per i bambini).
 
-export const DURATION = 420;
+// Durate v4 (ms), uniche per JS e CSS (le variabili CSS --t-* in style.css hanno gli stessi valori).
+export const MOTION = Object.freeze({ liquid: 750, sheetOpen: 700, sheetClose: 550, screen: 450, progress: 550, check: 400 });
+export const DURATION = MOTION.liquid;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 export function easeOutBack(x, s = 1.3) { const y = x - 1; return 1 + (s + 1) * y * y * y + s * y * y; }
